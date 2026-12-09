@@ -5,7 +5,7 @@
 const SM = [
   ['المكافآت والتعزيز', [['honor', 'مركز التقدير والتميز', 'certificate', '#f5a623'], ['badge', 'منح وسام', 'award', '#f5a623'], ['leader', 'تعيين قادة الفصل', 'id-card', '#4a8ef0']]],
   ['شؤون الطالب', [['notes', 'إضافة ملاحظات للطالب', 'clipboard', '#36b3c6'], ['plans', 'الخطط التعليمية', 'heart-pulse', '#8b5cf6'], ['exits', 'عداد الاستئذان', 'hourglass-half', '#3fa4f0'], ['weak', 'إشعار ضعف', 'file-circle-xmark', '#f0607a'], ['problems', 'المشكلات السلوكية', 'face-frown', '#f5a623']]],
-  ['التقويم والدعم', [['card', 'بطاقة وصول ولي الأمر', 'qrcode', '#3fa4f0'], ['print', 'طباعة كشف الطالب', 'print', '#3fa4f0'], ['chat', 'محادثة ولي الأمر', 'whatsapp', '#5fcf80'], ['refer', 'إحالة الطالب إلى الإدارة', 'file-lines', '#8a9a8c'], ['move', 'نقل إلى فصل آخر', 'arrow-right-arrow-left', '#4a8ef0']]],
+  ['التقويم والدعم', [['card', 'بطاقة وصول ولي الأمر', 'qrcode', '#3fa4f0'], ['print', 'طباعة كشف الطالب', 'print', '#3fa4f0'], ['chat', 'محادثة ولي الأمر', 'whatsapp', '#5fcf80'], ['allnotes', 'أرسل كل ملاحظاته لولي الأمر', 'clipboard-list', '#25b35a'], ['refer', 'إحالة الطالب إلى الإدارة', 'file-lines', '#8a9a8c'], ['move', 'نقل إلى فصل آخر', 'arrow-right-arrow-left', '#4a8ef0']]],
   ['أخرى', [['log', 'سجل التقييمات', 'list-ol', '#3478f6'], ['file', 'أرسل ملفه لولي الأمر', 'paper-plane', '#25b35a'], ['edit', 'بيانات الطالب وجوال ولي أمره', 'pen-to-square', '#8e8e93']]],
 ];
 const BADGES = [['excel', 'وسام التميز', 'medal', '#f5a623'], ['disc', 'وسام الانضباط', 'user-shield', '#3478f6'], ['hifz', 'وسام الحفظ', 'book-quran', '#2fa36b'], ['part', 'وسام المشاركة', 'hand', '#f08a3c'], ['read', 'وسام القراءة', 'book-open', '#8b5cf6'], ['idea', 'وسام المبادرة', 'lightbulb', '#e0b100'], ['moral', 'وسام الخلق', 'heart', '#e8457f'], ['help', 'وسام التعاون', 'hands-holding', '#36b3c6']];
@@ -256,6 +256,33 @@ SMV.log = () => {
     <p class="hint">الغياب: ${attCount(s, 'a')} | التأخر: ${attCount(s, 'l')} | الاستئذان: ${attCount(s, 'x')}</p>`;
 };
 Acts['ev-del'] = (el) => { if (!armed(el)) return; T.beh = T.beh.filter((b) => b.id !== el.dataset.id); save(); refresh(); };
+// ---- الإصدار ٢٩: كل ملاحظات الطالب السابقة بتواريخها في رسالة واحدة لولي أمره ----
+function allNotesText(s) {
+  const by = {}, old = {};
+  const add = (m, d, t) => { const day = (m[d] = m[d] || {}); day[t] = (day[t] || 0) + 1; };
+  for (const b of behOf(s.id).sort((x, y) => x.at - y.at)) {
+    const t = b.t ? `${b.reason} (${b.t})` : b.reason;
+    if (b.src) add(old, '', t); else add(by, b.d, t);
+  }
+  for (const n of ((T.snotes || {})[s.id] || [])) add(by, n.d, n.t);
+  const line = (day) => Object.entries(day).map(([t, n]) => (n > 1 ? `${t} (${n})` : t)).join('، ');
+  const days = Object.keys(by).sort();
+  const body = [...(old[''] ? [`- ملاحظات سابقة: ${line(old[''])}`] : []), ...days.map((d) => `- ${dateLabel(d)}: ${line(by[d])}`)];
+  return `السلام عليكم ورحمة الله وبركاته
+ولي أمر الطالب ${s.name} حفظه الله
+نضع بين أيديكم ملاحظات ابنكم في مادة ${T.settings.subject}:
+${body.length ? body.join('\n') : 'لا ملاحظات مسجّلة بعد.'}
+مجموع النقاط: ${fmtScore(scoreOf(s.id))}
+شاكرين تعاونكم.${sig()}`;
+}
+SMV.allnotes = () => {
+  const s = smS(), ok = phoneOk(s.phone);
+  return `${smHead('كل ملاحظاته لولي الأمر')}<div class="sm-card"><pre class="an-pre">${esc(allNotesText(s))}</pre></div>
+    ${ok ? `<button type="button" class="wa-btn wide" data-act="an-send">${ic('whatsapp')} أرسلها إلى ولي الأمر</button>` : `<button type="button" class="ghost-btn wide" data-act="sm" data-k="edit">${ic('pen')} أضف جوال ولي الأمر أولاً</button>`}
+    <button type="button" class="ghost-btn wide" data-act="an-copy">${ic('clipboard')} انسخ النص</button>`;
+};
+Acts['an-send'] = () => { const s = smS(); logAct('msg:file', s.id); window.open(waLink(s.phone, allNotesText(s)), '_blank'); };
+Acts['an-copy'] = async () => { try { await navigator.clipboard.writeText(allNotesText(smS())); toast('نُسخ النص'); } catch { toast('تعذّر النسخ'); } };
 SMV.edit = () => { const s = smS(); return `${smHead('بيانات الطالب')}<form class="sm-card" data-submit="stu-save" data-id="${s.id}">
   <label>اسم الطالب<input name="name" required value="${esc(s.name)}"></label>
   <label>جوال ولي الأمر (واتساب)<input name="phone" inputmode="tel" dir="ltr" value="${esc(s.phone)}" placeholder="05xxxxxxxx"></label><button class="blue-btn wide">احفظ</button></form>`; };
