@@ -25,9 +25,20 @@ const WA_DEFAULT = [
 الملاحظات: {الملاحظات}
 نأمل متابعته معنا، وثقتنا بكم كبيرة.
 {المعلم}`],
+  // الإصدار ٣٠: ثناء عام لا يذكر الأسبوع، كتبه له Claude بطلبه
+  ['praiseAll', 'ثناء عام', `السلام عليكم ورحمة الله وبركاته
+ولي أمر الطالب {الطالب} حفظه الله
+يسرّني أن أشيد بابنكم، فهو منضبط، حسن الخلق، مجتهد في مادة {المادة}. وما هذا إلا ثمرة حرصكم وحسن تربيتكم.
+نسأل الله أن يبارك فيه، وأن يجعله قرة عين لكم.
+{المعلم}`],
 ];
 const waTpls = () => {
   if (!Array.isArray(T.waTpl) || !T.waTpl.length) T.waTpl = WA_DEFAULT.map(([id, name, text]) => ({ id, name, text }));
+  // من كانت قوالبه قبل الإصدار ٣٠ يُضاف إليها «ثناء عام» مرة واحدة (وإن حذفه لا يعود)
+  if (!T.settings.tplPraiseAll) {
+    T.settings.tplPraiseAll = 1;
+    if (!T.waTpl.some((t) => t.id === 'praiseAll')) { const [id, name, text] = WA_DEFAULT.find((x) => x[0] === 'praiseAll'); T.waTpl.push({ id, name, text }); }
+  }
   return T.waTpl;
 };
 const waTplOf = (id) => waTpls().find((t) => t.id === id) || waTpls()[0];
