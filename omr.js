@@ -165,11 +165,20 @@ function omPaperOf(x, s) {
   if (!r || !r.qs || r.qs.every((id, i) => P[i] && P[i].q.id === id)) return P;
   return exQsOf(x, r).map((q) => ({ q, order: q.opts.map((_, i) => i) }));
 }
+// مفاتيح الإجابات: عمودان، وكل ورقة جدول برقمها
 Acts['om-keys'] = () => {
-  const x = exOf(UI.ex), n = Math.max(1, ...T.classes.map((c) => studentsIn(c.id).length), ...Object.values(x.nos || {})), Ps = omPapers(x, n), k = exCount(x);
+  const x = exOf(UI.ex), n = Math.max(1, ...T.classes.map((c) => studentsIn(c.id).length), ...Object.values(x.nos || {})), Ps = omPapers(x, n), rows = Math.ceil(exCount(x) / 10);
   const key = ({ q, order }) => (q.type === 'tf' ? (q.ans ? 'ص' : 'خ') : LETTERS[order.indexOf(q.ans)]);
-  printForm(`مفاتيح ${x.title}`, `<h1>مفاتيح الإجابة: ${esc(x.title)}</h1><div class="ks">${Ps.map((P, i) => `<table class="ky"><tr><th colspan="10">ورقة رقم ${omAr(i + 1)}</th></tr>${Array.from({ length: Math.ceil(k / 10) }, (_, a) => `<tr>${P.slice(a * 10, a * 10 + 10).map((o, b) => `<td><small>${omAr(a * 10 + b + 1)}</small> <b>${key(o)}</b></td>`).join('')}</tr>`).join('')}</table>`).join('')}</div>`,
-    'h1{font-size:14pt;margin:0 0 3mm}.ks{display:grid;grid-template-columns:1fr 1fr;gap:3mm 5mm}.ky{margin:0;break-inside:avoid;font-size:9.5pt;line-height:1.35}.ky th{width:auto;text-align:center;padding:.5mm}.ky td{padding:.5mm;text-align:center;white-space:nowrap}.ky small{color:#777;font-size:7pt}');
+  const t = (px, y, str, size, bold, fill = '#000') => `<text x="${omN(px * 10)}" y="${omN(y * 10)}" font-size="${size * 10}"${bold ? ' font-weight="700"' : ''} fill="${fill}" text-anchor="middle">${esc(str)}</text>`;
+  const rh = 5.6, H = rh * (rows + 1) + 3, per = Math.max(1, Math.floor(255 / H)) * 2, pages = [];
+  for (let a = 0; a < n; a += per) pages.push(() => `<svg>${t(105, 20, `مفاتيح الإجابة: ${x.title}`, 6, 1)}${Ps.slice(a, a + per).map((P, i) => {
+    const X = i % 2 ? 102 : 198, Y = 26 + Math.floor(i / 2) * H, cw = 9;
+    return `<rect x="${(X - 90) * 10}" y="${omN(Y * 10)}" width="900" height="${omN(rh * (rows + 1) * 10)}" fill="none" stroke="#000" stroke-width="2.5"/>${t(X - 45, Y + 4.1, `ورقة رقم ${omAr(a + i + 1)}`, 4.4, 1)}`
+      + Array.from({ length: rows }, (_, r) => `<line x1="${(X - 90) * 10}" x2="${X * 10}" y1="${omN((Y + rh * (r + 1)) * 10)}" y2="${omN((Y + rh * (r + 1)) * 10)}" stroke="#888" stroke-width="1.5"/>`).join('')
+      + P.map((o, k) => { const cx = X - (k % 10) * cw, y = Y + rh * (Math.floor(k / 10) + 1) + 3.5; return t(cx - 2.4, y, omAr(k + 1), 2.8, 0, '#666') + t(cx - 5.6, y, key(o), 4.2, 1); }).join('');
+  }).join('')}</svg>`);
+  openSheet(`<h3>${ic('print')} مفاتيح الإجابات</h3><div id="omOut"></div>`, null, 'gray');
+  omFile(pages, `muallim-keys-${today()}.pdf`);
 };
 // يحفظ مواضع الدوائر مع الاختبار ويعيد رقم التخطيط (الأوراق المطبوعة قبل تعديل الاختبار تبقى مقروءة)
 function omSaveLay(x, L) {
@@ -219,23 +228,17 @@ function omPrintHTML() {
       ${omP.cls.length ? `<p class="hint">ورقة لكل اسم أزرق؛ اضغط الاسم لتستثنيه أو تضيفه. من رُصدت درجته مستثنى.</p>${omP.cls.map((c) => `<div class="chips om-names">${studentsIn(c).map((s) => `<button type="button" class="chip${omP.off[s.id] ? '' : ' on'}" data-act="om-stu" data-id="${s.id}">${esc(s.name)}</button>`).join('')}</div>`).join('')}` : ''}
       ${exOf(UI.ex).bank ? '<p class="hint">كل طالب في الفصل أسئلته مختلفة، وأوراق الفصول الأخرى هي نفسها بالترتيب.</p>' : `<p class="hint">ترتيب الأسئلة</p><div class="chips"><button type="button" class="chip${omP.two ? '' : ' on'}" data-act="om-two" data-v="">واحد للجميع</button><button type="button" class="chip${omP.two ? ' on' : ''}" data-act="om-two" data-v="1">نموذجان بالتناوب</button></div>`}
       <p class="hint">أوراق احتياطية بلا اسم</p><div class="chips">${[0, 2, 5].map((k) => `<button type="button" class="chip${omP.spare === k ? ' on' : ''}" data-act="om-spare" data-n="${k}">${k}</button>`).join('')}</div>
-      <button type="button" class="blue-btn wide" data-act="om-go"${n ? '' : ' disabled'}>${ic('print')} اطبع الأوراق (${n})</button></div>`;
+      <button type="button" class="blue-btn wide" data-act="om-go"${n ? '' : ' disabled'}>${ic('print')} جهّز الأوراق (${n})</button></div><div id="omOut"></div>`;
 }
 Acts['om-cls'] = (el) => { const c = el.dataset.id; omP.cls = omP.cls.includes(c) ? omP.cls.filter((z) => z !== c) : [...omP.cls, c]; refresh(); };
 Acts['om-stu'] = (el) => { const s = el.dataset.id; if (omP.off[s]) delete omP.off[s]; else omP.off[s] = 1; refresh(); };
 Acts['om-two'] = (el) => { omP.two = !!el.dataset.v; refresh(); };
 Acts['om-spare'] = (el) => { omP.spare = Number(el.dataset.n); refresh(); };
 Acts['om-go'] = async () => {
-  const x = exOf(UI.ex), list = [...omPick(), ...Array(omP.spare).fill(null)], two = omP.two;
-  // النافذة تُفتح أولاً (قبل الانتظار) حتى لا يمنعها المتصفح
-  const w = window.open('', '_blank');
-  if (!w) { toast('اسمح بفتح نافذة جديدة'); return; }
-  w.document.write('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title></title><style>@page{size:A4 portrait;margin:0}html,body{margin:0;padding:0;background:#fff}.pg{display:block;width:210mm;height:296.6mm;break-after:page;break-inside:avoid}.pg:last-child{break-after:auto}#wait{font:20px sans-serif;text-align:center;padding:40px}</style></head><body><p id="wait">جارٍ تجهيز الأوراق…</p></body></html>');
-  w.document.close();
-  w.document.title = x.title;
-  await omFonts(w);
-  // القياس داخل نافذة الطباعة نفسها: يوافق الخط الذي سيُطبع أياً كان
-  omCtx = w.document.createElement('canvas').getContext('2d'); omWs.clear();
+  const x = exOf(UI.ex), list = [...omPick(), ...Array(omP.spare).fill(null)], two = omP.two, cls = omP.cls.map((c) => clsOf(c).name).join('، ');
+  $('sheet').querySelector('[data-act="om-go"]').disabled = true;
+  await omFonts(window);
+  omCtx = document.createElement('canvas').getContext('2d'); omWs.clear();
   const lay = (qs, no = 0) => { const L = omLayout(qs); return { L, no, n: L.pages.length > 4 ? -1 : omSaveLay(x, L) }; };
   let Ls;
   if (x.bank) {
@@ -245,12 +248,104 @@ Acts['om-go'] = async () => {
     list.forEach((s, i) => { if (s) { x.nos = x.nos || {}; x.nos[s.id] = nos[i]; } });
     Ls = nos.map((no) => (made[no] = made[no] || lay(Ps[no - 1], no)));
   } else Ls = (two ? [false, true] : [false]).map((b) => lay(exModel(x, b)));
-  if (Ls.some((l) => l.n < 0)) { w.close(); toast('الاختبار أطول من أربع صفحات'); return; }
+  if (Ls.some((l) => l.n < 0)) { toast('الاختبار أطول من أربع صفحات'); refresh(); return; }
   save();
-  if (w.closed) return;
-  w.document.body.innerHTML = list.map((s, i) => { const { L, n, no } = Ls[i % Ls.length]; return L.pages.map((_, p) => omPageSVG(x, L, n, s, p, no)).join(''); }).join('');
-  closeSheet(); refresh();
-  setTimeout(() => { if (!w.closed) w.print(); }, 300);
+  render();
+  if (!$('omOut')) return;
+  openSheet(`<h3>${ic('print')} أوراق التضليل</h3>${cls ? `<p class="hint">${esc(cls)}</p>` : ''}<div id="omOut"></div>`, null, 'gray');
+  omFile(list.flatMap((s, i) => { const { L, n, no } = Ls[i % Ls.length]; return L.pages.map((_, p) => () => omPageSVG(x, L, n, s, p, no)); }), `muallim-papers-${today()}.pdf`);
+};
+
+// ---- ملف PDF داخل التطبيق ----
+// نافذة الطباعة الخارجية تُخرج المعلم من التطبيق المثبّت على الجوال، فتُرسم الصفحات هنا وتُجمع في ملف واحد
+const OM_PX = 2066, OM_PY = 2922; // A4 بدقة ٢٥٠ نقطة
+function omDraw(g, svg) {
+  const box = document.createElement('div'), k = OM_PX / 2100, N = (e, a) => Number(e.getAttribute(a) || 0);
+  box.innerHTML = svg;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#fff'; g.fillRect(0, 0, OM_PX, OM_PY);
+  g.setTransform(k, 0, 0, k, 0, 0); g.direction = 'rtl';
+  for (const e of box.firstElementChild.children) {
+    const fill = e.getAttribute('fill') || '#000', st = e.getAttribute('stroke');
+    g.fillStyle = fill === 'none' ? '#000' : fill; g.strokeStyle = st || '#000'; g.lineWidth = N(e, 'stroke-width') || 1;
+    g.setLineDash((e.getAttribute('stroke-dasharray') || '').split(' ').filter(Boolean).map(Number));
+    if (e.tagName === 'text') {
+      g.font = `${e.getAttribute('font-weight') || 400} ${N(e, 'font-size')}px ${OM_FONT}`;
+      g.textAlign = { middle: 'center', end: 'end' }[e.getAttribute('text-anchor')] || 'start';
+      g.fillText(e.textContent, N(e, 'x'), N(e, 'y'));
+      continue;
+    }
+    g.beginPath();
+    if (e.tagName === 'line') { g.moveTo(N(e, 'x1'), N(e, 'y1')); g.lineTo(N(e, 'x2'), N(e, 'y2')); } else if (e.tagName === 'circle') g.arc(N(e, 'cx'), N(e, 'cy'), N(e, 'r'), 0, 2 * Math.PI); else g.rect(N(e, 'x'), N(e, 'y'), N(e, 'width'), N(e, 'height'));
+    if (fill !== 'none' && e.tagName !== 'line') g.fill();
+    if (st) g.stroke();
+  }
+}
+// الصفحة صورة رمادية (١٦ درجة) مضغوطة بلا فقد؛ كل سطر يُكتب فرقه عن الذي فوقه
+async function omPack(g) {
+  const row = OM_PX / 2, out = new Uint8Array((row + 1) * OM_PY), step = 256;
+  let up = new Uint8Array(row), cur = new Uint8Array(row), o = 0;
+  for (let y0 = 0; y0 < OM_PY; y0 += step) {
+    const h = Math.min(step, OM_PY - y0), d = g.getImageData(0, y0, OM_PX, h).data;
+    for (let y = 0, p = 0; y < h; y++) {
+      out[o++] = 2;
+      for (let i = 0; i < row; i++, p += 8) { const v = (((d[p] + 8) / 17) << 4) | ((d[p + 4] + 8) / 17); cur[i] = v; out[o++] = v - up[i]; }
+      [up, cur] = [cur, up];
+    }
+  }
+  return new Uint8Array(await new Response(new Blob([out]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+}
+function omPdf(imgs) {
+  const enc = new TextEncoder(), parts = [], offs = [], total = 3 + imgs.length * 3;
+  let len = 0;
+  const put = (v) => { const b = typeof v === 'string' ? enc.encode(v) : v; parts.push(b); len += b.length; };
+  const obj = (n, ...body) => { offs[n] = len; put(`${n} 0 obj\n`); body.forEach(put); put('\nendobj\n'); };
+  const cs = 'q 595.28 0 0 841.89 0 0 cm /Im0 Do Q';
+  put('%PDF-1.5\n%\xE2\xE3\xCF\xD3\n');
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, `<< /Type /Pages /Count ${imgs.length} /Kids [${imgs.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}] >>`);
+  imgs.forEach((im, i) => {
+    const n = 3 + i * 3;
+    obj(n, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 ${n + 2} 0 R >> >> /Contents ${n + 1} 0 R >>`);
+    obj(n + 1, `<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`);
+    obj(n + 2, `<< /Type /XObject /Subtype /Image /Width ${OM_PX} /Height ${OM_PY} /ColorSpace /DeviceGray /BitsPerComponent 4 /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 1 /BitsPerComponent 4 /Columns ${OM_PX} >> /Length ${im.length} >>\nstream\n`, im, '\nendstream');
+  });
+  const xref = len;
+  put(`xref\n0 ${total}\n0000000000 65535 f \n`);
+  for (let n = 1; n < total; n++) put(`${String(offs[n]).padStart(10, '0')} 00000 n \n`);
+  put(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
+let omDoc = null;
+// يصنع الملف في النافذة المفتوحة (omOut)، وإغلاقها يوقفه
+async function omFile(pages, name) {
+  const el = $('omOut');
+  omDoc = null;
+  el.innerHTML = '<div class="sm-card"><p class="om-wait"></p></div>';
+  try {
+    await omFonts(window);
+    const c = document.createElement('canvas'); c.width = OM_PX; c.height = OM_PY;
+    const g = c.getContext('2d', { willReadFrequently: true, alpha: false }), imgs = [];
+    for (let i = 0; i < pages.length; i++) {
+      if ($('omOut') !== el) return;
+      el.querySelector('.om-wait').textContent = `جارٍ تجهيز الأوراق: ${i + 1} من ${pages.length}`;
+      await new Promise((r) => { setTimeout(r, 0); });
+      omDraw(g, pages[i]());
+      imgs.push(await omPack(g));
+    }
+    c.width = c.height = 0;
+    if ($('omOut') !== el) return;
+    omDoc = { blob: omPdf(imgs), name };
+  } catch (e) { console.warn(e); if ($('omOut') === el) el.innerHTML = '<div class="sm-card"><p>تعذّر تجهيز الملف على هذا الجوال. جرّب فصلاً واحداً.</p></div>'; return; }
+  const file = new File([omDoc.blob], name, { type: 'application/pdf' }), can = navigator.canShare && navigator.canShare({ files: [file] });
+  el.innerHTML = `<div class="sm-card scan-done"><b>${ic('check')} الملف جاهز (عدد الصفحات: ${pages.length})</b>
+    <button type="button" class="blue-btn wide" data-act="om-save">${ic('down')} احفظ الملف</button>
+    ${can ? `<button type="button" class="ghost-btn" data-act="om-share">${ic('send')} أرسله إلى الطابعة أو واتساب</button>` : ''}
+    <p class="hint">بعد الحفظ افتح الملف واختر «طباعة»، بمقاس A4.</p></div>`;
+}
+Acts['om-save'] = () => { if (omDoc) download(omDoc.blob, omDoc.name); };
+Acts['om-share'] = async () => {
+  if (!omDoc) return;
+  try { await navigator.share({ files: [new File([omDoc.blob], omDoc.name, { type: 'application/pdf' })] }); } catch (e) { if (e && e.name !== 'AbortError') toast('تعذّرت المشاركة؛ احفظ الملف'); }
 };
 
 // ---- قراءة الورقة من صورة ----
