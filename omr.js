@@ -6,7 +6,7 @@
 // x.lays = { [رقم]: { r: نصف قطر الدائرة، pg: [[[qid, بصمة الاختيارات, [[قيمة الاختيار, x, y]...]]...] لكل صفحة] } }
 
 // ---- هندسة الورقة (مم) ----
-const OM = { W: 210, H: 297, F: 9, c: [[12, 12], [198, 12], [198, 285], [12, 285]], bits: 56, cw: 2.3, cx: 40.6, cy: 12, ch: 5 };
+const OM = { W: 210, H: 297, F: 9, c: [[12, 12], [198, 12], [198, 285], [12, 285]], bits: 60, cw: 2.3, cx: 36, cy: 12, ch: 5 };
 const OM_BLANK = -1; // سؤال لم يجب عنه الطالب: درجته صفر
 const omHash = (str, bits) => { let h = 2166136261; for (const c of String(str)) h = Math.imul(h ^ c.codePointAt(0), 16777619) >>> 0; h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0; h = (h ^ (h >>> 13)) >>> 0; return h % (2 ** bits); };
 const omQSig = (q) => omHash(`${q.type}|${q.opts.join('|')}`, 30).toString(36);
@@ -14,16 +14,16 @@ const omStuCode = (sid) => omHash(sid, 24) || 1; // صفر: ورقة احتيا�
 const omCrc = (bits) => bits.reduce((c, b) => { const t = ((c >> 7) & 1) ^ b; c = (c << 1) & 255; return t ? c ^ 7 : c; }, 0x5a);
 const omBits = (v, n) => Array.from({ length: n }, (_, i) => Math.floor(v / 2 ** (n - 1 - i)) % 2);
 const omVal = (bits) => bits.reduce((a, b) => a * 2 + b, 0);
-// ١٠١٠ + الاختبار ١٣ + الطالب ٢٤ + التخطيط ٥ + الصفحة ٢ + التحقق ٨
+// ١٠١٠ + الاختبار ١٣ + الطالب ٢٤ + التخطيط ٩ + الصفحة ٢ + التحقق ٨
 function omEncode(ex, stu, lay, page) {
-  const body = [...omBits(omHash(ex, 13), 13), ...omBits(stu, 24), ...omBits(lay, 5), ...omBits(page, 2)];
+  const body = [...omBits(omHash(ex, 13), 13), ...omBits(stu, 24), ...omBits(lay, 9), ...omBits(page, 2)];
   return [1, 0, 1, 0, ...body, ...omBits(omCrc(body), 8)];
 }
 function omDecode(b) {
   if (b[0] !== 1 || b[1] !== 0 || b[2] !== 1 || b[3] !== 0) return null;
-  const body = b.slice(4, 48);
-  if (omCrc(body) !== omVal(b.slice(48, 56))) return null;
-  return { ex: omVal(body.slice(0, 13)), stu: omVal(body.slice(13, 37)), lay: omVal(body.slice(37, 42)), page: omVal(body.slice(42, 44)) };
+  const body = b.slice(4, 52);
+  if (omCrc(body) !== omVal(b.slice(52, 60))) return null;
+  return { ex: omVal(body.slice(0, 13)), stu: omVal(body.slice(13, 37)), lay: omVal(body.slice(37, 46)), page: omVal(body.slice(46, 48)) };
 }
 
 // ---- تخطيط الورقة: أكبر خط يسع الأسئلة في صفحة واحدة ----
@@ -37,9 +37,15 @@ async function omFonts(w) {
   } catch { omFontData = null; }
 }
 let omCtx = null;
+const omWs = new Map();
 function omWidth(t, size, bold) {
+  const k = (bold ? 'b' : 'r') + t;
+  if (!omWs.has(k)) omWs.set(k, omMeasure(t, bold));
+  return (omWs.get(k) * size) / 100;
+}
+function omMeasure(t, bold) {
   omCtx.font = `${bold ? 700 : 400} 100px ${OM_FONT}`;
-  return (omCtx.measureText(t).width * size) / 100;
+  return omCtx.measureText(t).width;
 }
 function omWrap(t, size, bold, w, first = w) {
   const out = []; let cur = '';
@@ -90,8 +96,8 @@ function omBlock(o, i, colW, s, showMark) {
   return { h: y + 0.8 * s, txt, bub, lns };
 }
 const omR = (s) => Math.min(2.5, Math.max(1.95, 2 * s));
-function omLayout(x, b) {
-  const qs = exModel(x, b), showMark = !qs.every((o) => o.q.mark === qs[0].q.mark), top = 36.5, bot = 279;
+function omLayout(qs) {
+  const showMark = !qs.every((o) => o.q.mark === qs[0].q.mark), top = 36.5, bot = 279;
   const fit = (s, cols) => {
     const gap = 7, colW = (186 - gap * (cols - 1)) / cols, pages = [[]];
     let c = 0, y = top;
@@ -118,18 +124,64 @@ function omLayout(x, b) {
   }
   return L;
 }
-const omN = (v) => Math.round(v * 100) / 100;
+const omN = (v) => Math.round(v * 100) / 100, om1 = (v) => Math.round(v * 10) / 10;
+// ---- بنك الأسئلة: الورقة رقم ١ و٢ و٣... لكل منها أسئلة وترتيب اختيارات يخصانها ----
+// الأوراق ثابتة لكل اختبار (الورقة ٥ هي نفسها في كل فصل)، والأسئلة موزعة بالتساوي بأقل تشابه بين ورقتين
+let omBankC = { key: '', papers: [] };
+function omPapers(x, n) {
+  const key = `${x.id}|${JSON.stringify(x.bank)}|${x.qs.map((q) => q.id + omQSig(q) + (q.s || '') + (q.g || '')).join()}`;
+  if (omBankC.key !== key) omBankC = { key, papers: [], sets: [], use: {} };
+  const C = omBankC;
+  while (C.papers.length < n) {
+    const no = C.papers.length + 1, rnd = exSeed(`${x.id}#${no}`);
+    let best = null;
+    for (let t = 0; t < 40; t++) {
+      const ids = [];
+      for (const [s, k] of Object.entries(x.bank)) {
+        const seen = new Set();
+        let got = 0;
+        for (const q of exShuffle(x.qs.filter((z) => z.s === s), rnd).sort((a, b) => (C.use[a.id] || 0) - (C.use[b.id] || 0))) {
+          if (got === k) break;
+          if (q.g && seen.has(q.g)) continue;
+          if (q.g) seen.add(q.g);
+          ids.push(q.id); got++;
+        }
+      }
+      const max = C.sets.reduce((m, S) => Math.max(m, ids.reduce((a, id) => a + (S.has(id) ? 1 : 0), 0)), 0);
+      if (!best || max < best.max) best = { ids, max };
+    }
+    for (const id of best.ids) C.use[id] = (C.use[id] || 0) + 1;
+    C.sets.push(new Set(best.ids));
+    // كل قسم معاً، وأسئلته بترتيب مخلوط، واختيارات كل سؤال كذلك
+    C.papers.push(best.ids.map((id) => { const q = x.qs.find((z) => z.id === id); return { q, order: q.type === 'mc' ? exShuffle(q.opts.map((_, i) => i), rnd) : [] }; }));
+  }
+  return C.papers.slice(0, n);
+}
+// رقم ورقة الطالب: ترتيبه في فصله، ويثبت بعد الطباعة وإن أُضيف طالب
+const omNo = (x, s) => (x.nos || {})[s.id] || studentsIn(s.cls).findIndex((z) => z.id === s.id) + 1;
+// أسئلة ورقته بترتيبها: مما صُحّح منها إن كان، وإلا من رقمها
+function omPaperOf(x, s) {
+  const r = ((x.res || {})[s.cls] || {})[s.id], P = omPapers(x, omNo(x, s))[omNo(x, s) - 1];
+  if (!r || !r.qs || r.qs.every((id, i) => P[i] && P[i].q.id === id)) return P;
+  return exQsOf(x, r).map((q) => ({ q, order: q.opts.map((_, i) => i) }));
+}
+Acts['om-keys'] = () => {
+  const x = exOf(UI.ex), n = Math.max(1, ...T.classes.map((c) => studentsIn(c.id).length), ...Object.values(x.nos || {})), Ps = omPapers(x, n), k = exCount(x);
+  const key = ({ q, order }) => (q.type === 'tf' ? (q.ans ? 'ص' : 'خ') : LETTERS[order.indexOf(q.ans)]);
+  printForm(`مفاتيح ${x.title}`, `<h1>مفاتيح الإجابة: ${esc(x.title)}</h1><div class="ks">${Ps.map((P, i) => `<table class="ky"><tr><th colspan="10">ورقة رقم ${omAr(i + 1)}</th></tr>${Array.from({ length: Math.ceil(k / 10) }, (_, a) => `<tr>${P.slice(a * 10, a * 10 + 10).map((o, b) => `<td><small>${omAr(a * 10 + b + 1)}</small> <b>${key(o)}</b></td>`).join('')}</tr>`).join('')}</table>`).join('')}</div>`,
+    'h1{font-size:14pt;margin:0 0 3mm}.ks{display:grid;grid-template-columns:1fr 1fr;gap:3mm 5mm}.ky{margin:0;break-inside:avoid;font-size:9.5pt;line-height:1.35}.ky th{width:auto;text-align:center;padding:.5mm}.ky td{padding:.5mm;text-align:center;white-space:nowrap}.ky small{color:#777;font-size:7pt}');
+};
 // يحفظ مواضع الدوائر مع الاختبار ويعيد رقم التخطيط (الأوراق المطبوعة قبل تعديل الاختبار تبقى مقروءة)
 function omSaveLay(x, L) {
-  const lay = { r: omR(L.s), pg: L.pages.map((pg) => pg.filter((B) => B.bub.length).map((B) => [B.q.id, omQSig(B.q), B.bub.map((u) => [u.v, omN(B.x - u.x), omN(B.y + u.y)])])) };
+  const lay = { r: omR(L.s), pg: L.pages.map((pg) => pg.filter((B) => B.bub.length).map((B) => [B.q.id, omQSig(B.q), B.bub.map((u) => [u.v, om1(B.x - u.x), om1(B.y + u.y)])])) };
   x.lays = x.lays || {};
   const key = JSON.stringify(lay), hit = Object.keys(x.lays).find((k) => JSON.stringify(x.lays[k]) === key);
   if (hit !== undefined) return Number(hit);
-  const n = (typeof x.layN === 'number' ? x.layN + 1 : 0) % 32;
+  const n = (typeof x.layN === 'number' ? x.layN + 1 : 0) % 512;
   x.layN = n; x.lays[n] = lay;
   return n;
 }
-function omPageSVG(x, L, n, s, page) {
+function omPageSVG(x, L, n, s, page, no = 0) {
   const t = (px, y, str, size, bold, anchor = 'start') => `<text x="${omN(px * 10)}" y="${omN(y * 10)}" font-size="${omN(size * 10)}"${bold ? ' font-weight="700"' : ''} text-anchor="${anchor}">${esc(str)}</text>`;
   const sq = (cx, cy, w, f) => `<rect x="${omN((cx - w / 2) * 10)}" y="${omN((cy - w / 2) * 10)}" width="${omN(w * 10)}" height="${omN(w * 10)}" fill="${f}"/>`;
   const u = OM.F / 7, r = omR(L.s), tot = exTotal(x), cls = s && clsOf(s.cls), P = L.pages.length;
@@ -141,7 +193,7 @@ function omPageSVG(x, L, n, s, page) {
     ${code.map((b, i) => (b ? `<rect x="${omN((OM.cx + i * OM.cw) * 10)}" y="${(OM.cy - OM.ch / 2) * 10}" width="${OM.cw * 10 + 0.4}" height="${OM.ch * 10}"/>` : '')).join('')}
     <rect x="120" y="190" width="1860" height="95" rx="14" fill="none" stroke="#000" stroke-width="3"/>
     ${t(195, 25.3, nm, fitT(nm, 5, 72), 1)}${t(98, 25.3, tl, fitT(tl, 4.6, 56), 1, 'middle')}${t(15, 25.3, cn, fitT(cn, 4.6, 48), 1, 'end')}
-    ${t(105, 33.6, `ظلّل دائرة الإجابة الصحيحة كاملةً بقلم أزرق أو أسود.   الدرجة: ........ / ${omAr(fmtScore(tot))}${P > 1 ? `   صفحة ${omAr(page + 1)} من ${omAr(P)}` : ''}`, 4, 0, 'middle')}
+    ${t(105, 33.6, `ظلّل دائرة الإجابة الصحيحة كاملةً بقلم أزرق أو أسود. | الدرجة: ........ / ${omAr(fmtScore(tot))}${no ? ` | ورقة رقم ${omAr(no)}` : ''}${P > 1 ? ` | صفحة ${omAr(page + 1)} من ${omAr(P)}` : ''}`, 4, 0, 'middle')}
     ${L.cols === 2 && L.pages[page].some((B) => B.c === 1) ? '<line x1="1050" y1="365" x2="1050" y2="2790" stroke="#000" stroke-width="2"/>' : ''}
     ${L.pages[page].map((B) => B.txt.map((k) => t(B.x - k.x, B.y + k.y, k.t, k.s, k.b)).join('')
       + B.bub.map((k) => `<circle cx="${omN((B.x - k.x) * 10)}" cy="${omN((B.y + k.y) * 10)}" r="${r * 10}" fill="none" stroke="#000" stroke-width="2.6"/><text x="${omN((B.x - k.x) * 10)}" y="${omN((B.y + k.y + r * 0.42) * 10)}" font-size="${omN(r * 13)}" fill="#777" text-anchor="middle">${k.c}</text>`).join('')
@@ -165,7 +217,7 @@ function omPrintHTML() {
   return `<h3>${ic('print')} أوراق التضليل</h3>
     <div class="sm-card"><p class="hint">الفصول</p><div class="chips">${T.classes.map((c) => `<button type="button" class="chip${omP.cls.includes(c.id) ? ' on' : ''}" data-act="om-cls" data-id="${c.id}">${esc(c.name)}</button>`).join('') || '<span class="hint">لا فصول بعد: ستُطبع أوراق بلا أسماء.</span>'}</div>
       ${omP.cls.length ? `<p class="hint">ورقة لكل اسم أزرق؛ اضغط الاسم لتستثنيه أو تضيفه. من رُصدت درجته مستثنى.</p>${omP.cls.map((c) => `<div class="chips om-names">${studentsIn(c).map((s) => `<button type="button" class="chip${omP.off[s.id] ? '' : ' on'}" data-act="om-stu" data-id="${s.id}">${esc(s.name)}</button>`).join('')}</div>`).join('')}` : ''}
-      <p class="hint">ترتيب الأسئلة</p><div class="chips"><button type="button" class="chip${omP.two ? '' : ' on'}" data-act="om-two" data-v="">واحد للجميع</button><button type="button" class="chip${omP.two ? ' on' : ''}" data-act="om-two" data-v="1">نموذجان بالتناوب</button></div>
+      ${exOf(UI.ex).bank ? '<p class="hint">كل طالب في الفصل أسئلته مختلفة، وأوراق الفصول الأخرى هي نفسها بالترتيب.</p>' : `<p class="hint">ترتيب الأسئلة</p><div class="chips"><button type="button" class="chip${omP.two ? '' : ' on'}" data-act="om-two" data-v="">واحد للجميع</button><button type="button" class="chip${omP.two ? ' on' : ''}" data-act="om-two" data-v="1">نموذجان بالتناوب</button></div>`}
       <p class="hint">أوراق احتياطية بلا اسم</p><div class="chips">${[0, 2, 5].map((k) => `<button type="button" class="chip${omP.spare === k ? ' on' : ''}" data-act="om-spare" data-n="${k}">${k}</button>`).join('')}</div>
       <button type="button" class="blue-btn wide" data-act="om-go"${n ? '' : ' disabled'}>${ic('print')} اطبع الأوراق (${n})</button></div>`;
 }
@@ -183,12 +235,20 @@ Acts['om-go'] = async () => {
   w.document.title = x.title;
   await omFonts(w);
   // القياس داخل نافذة الطباعة نفسها: يوافق الخط الذي سيُطبع أياً كان
-  omCtx = w.document.createElement('canvas').getContext('2d');
-  const Ls = (two ? [false, true] : [false]).map((b) => { const L = omLayout(x, b); return { L, n: L.pages.length > 4 ? -1 : omSaveLay(x, L) }; });
+  omCtx = w.document.createElement('canvas').getContext('2d'); omWs.clear();
+  const lay = (qs, no = 0) => { const L = omLayout(qs); return { L, no, n: L.pages.length > 4 ? -1 : omSaveLay(x, L) }; };
+  let Ls;
+  if (x.bank) {
+    // الاحتياطية بأرقام بعد أكبر فصل، فلا تطابق ورقة طالب
+    let extra = Math.max(0, ...T.classes.map((c) => studentsIn(c.id).length), ...Object.values(x.nos || {}));
+    const nos = list.map((s) => (s ? omNo(x, s) : ++extra)), Ps = omPapers(x, Math.max(...nos)), made = {};
+    list.forEach((s, i) => { if (s) { x.nos = x.nos || {}; x.nos[s.id] = nos[i]; } });
+    Ls = nos.map((no) => (made[no] = made[no] || lay(Ps[no - 1], no)));
+  } else Ls = (two ? [false, true] : [false]).map((b) => lay(exModel(x, b)));
   if (Ls.some((l) => l.n < 0)) { w.close(); toast('الاختبار أطول من أربع صفحات'); return; }
   save();
   if (w.closed) return;
-  w.document.body.innerHTML = list.map((s, i) => { const { L, n } = Ls[i % Ls.length]; return L.pages.map((_, p) => omPageSVG(x, L, n, s, p)).join(''); }).join('');
+  w.document.body.innerHTML = list.map((s, i) => { const { L, n, no } = Ls[i % Ls.length]; return L.pages.map((_, p) => omPageSVG(x, L, n, s, p, no)).join(''); }).join('');
   closeSheet(); refresh();
   setTimeout(() => { if (!w.closed) w.print(); }, 300);
 };
@@ -430,7 +490,7 @@ function omCrop(loc, img, q, r) {
   return c.toDataURL('image/jpeg', 0.8);
 }
 function omAccept(P, loc, img) {
-  const it = { id: uid(), ex: P.x.id, sid: P.s ? P.s.id : '', page: P.page, ans: {}, chk: [], lost: 0, prev: null };
+  const it = { id: uid(), ex: P.x.id, sid: P.s ? P.s.id : '', page: P.page, qs: P.lay.pg.flat().map((q) => q[0]), ans: {}, chk: [], lost: 0, prev: null };
   for (const q of P.res) {
     const Q = P.x.qs.find((z) => z.id === q.qid);
     // سؤال تغيّر نصه أو اختياراته بعد الطباعة: لا يُصحَّح من هذه الورقة
@@ -457,6 +517,8 @@ function omStore(it) {
     if (manual && x.ywOver !== 'new') { x.ywKeep = x.ywKeep || {}; x.ywKeep[s.id] = 1; }
   }
   const r = { ...(old || {}), a: { ...((old || {}).a || {}) }, at: Date.now() };
+  // ورقة من البنك: درجته من أسئلة هذه الورقة وحدها
+  if (x.bank) { if (!r.qs || r.qs.join() !== it.qs.join()) r.a = {}; r.qs = it.qs; }
   delete r.s; delete r.abs;
   for (const c of it.chk) if (!(c.q in it.ans)) delete r.a[c.q];
   Object.assign(r.a, it.ans);
@@ -467,7 +529,7 @@ function omItem(it) {
   const x = exOf(it.ex), s = it.sid && stuOf(it.sid);
   if (!x) return '';
   const left = it.chk.filter((c) => !(c.q in it.ans)), v = s ? exScore(x, exRes(x, s.cls)[s.id]) : null;
-  const text = s && !left.length && x.qs.some((q) => exQScore(q, exRes(x, s.cls)[s.id] || {}) === null);
+  const text = s && !left.length && exQsOf(x, exRes(x, s.cls)[s.id]).some((q) => exQScore(q, exRes(x, s.cls)[s.id] || {}) === null);
   return `<div class="sm-card om-it${left.length || !s ? ' wait' : ''}"><div class="om-top"><b class="grow">${s ? esc(s.name) : 'ورقة بلا اسم'}</b>${s ? `<span class="pill-blue${left.length ? ' part' : ''}">${v === null ? '-' : fmtScore(v)} / ${fmtScore(exTotal(x))}</span>` : ''}<button type="button" class="x" data-act="om-undo" data-id="${it.id}" aria-label="ألغِ هذه الورقة">${ic('undo')}</button></div>
     ${s ? '' : `<label>لمن هذه الورقة؟<select data-om="${it.id}"><option value="">اختر الطالب</option>${T.classes.map((c) => `<optgroup label="${esc(c.name)}">${studentsIn(c.id).map((z) => `<option value="${z.id}">${esc(z.name)}${omHasRes(x, z) ? ' (صُحّح)' : ''}</option>`).join('')}</optgroup>`).join('')}</select></label>`}
     ${left.map((c) => { const q = x.qs.find((z) => z.id === c.q); return `<div class="om-chk"><p class="hint">${c.why === 'two' ? 'ظُلّلت أكثر من دائرة' : 'التظليل غير واضح'}: ماذا اختار؟</p><img src="${c.img}" alt=""><div class="chips">${c.os.map((o, k) => `<button type="button" class="chip" data-act="om-set" data-id="${it.id}" data-q="${c.q}" data-k="${k}">${q.type === 'tf' ? (o ? 'صح' : 'خطأ') : LETTERS[k]}</button>`).join('')}<button type="button" class="chip" data-act="om-set" data-id="${it.id}" data-q="${c.q}" data-k="-1">لا إجابة</button></div></div>`; }).join('')}

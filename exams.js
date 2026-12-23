@@ -19,6 +19,8 @@ const EX_RX = {
   q: /^(?:(?:س|سؤال|السؤال)\s*([0-9٠-٩]+)\s*[:：\-–.)]?\s*|(?:س|سؤال|السؤال)\s*[:：\-–]\s*|([0-9٠-٩]+)\s*[-–.)]\s*)(.*)$/,
   type: /^(?:النوع|نوع السؤال)\s*[:：]\s*(.+)$/,
   ans: /^(?:الإجابة الصحيحة|الاجابة الصحيحة|الإجابة النموذجية|الاجابة النموذجية|الإجابة|الاجابة|الجواب)\s*[:：]\s*(.*)$/,
+  sec: /^القسم\s*[:：]\s*(.+?)\s*[|｜]\s*([0-9٠-٩]+)\s*$/,
+  same: /^متشابه\s*[:：]\s*(\S+)\s*$/,
   mark: /^(?:الدرجة|درجته|الدرجات)\s*[:：]\s*([0-9٠-٩]+(?:[.,٫][0-9٠-٩]+)?)/,
   opt: new RegExp(`^[(\\[]?\\s*(${EX_L})\\s*[)\\]\\-–.]\\s*(.+)$`, 'i'),
   bullet: /^[-•*▪◦]\s*(.+)$/,
@@ -26,7 +28,7 @@ const EX_RX = {
 const EX_MARK = /\s*(?:✓|✔|\((?:صحيح|الصحيح|الإجابة الصحيحة)\)|\*)\s*$/;
 function exParse(text) {
   const out = { title: '', lesson: '', qs: [], stray: [] }, items = [], keyMap = {};
-  let cur = null, last = '', keyMode = false;
+  let cur = null, last = '', keyMode = false, sec = '';
   for (const line0 of String(text || '').replace(/\r/g, '').split('\n')) {
     const line = line0.replace(/[‎‏‪-‮⁦-⁩]/g, '').replace(/\*\*|__/g, '').replace(/^#+\s*/, '').trim();
     if (!line) { if (last !== 'q') last = ''; continue; }
@@ -37,11 +39,14 @@ function exParse(text) {
       keyMode = false;
     }
     if (EX_RX.keyHead.test(line)) { keyMode = true; cur = null; last = ''; continue; }
+    // بنك الأسئلة: «القسم: الفقه | 32» يعني أن لكل ورقة ٣٢ سؤالاً مما تحته، و«متشابه: ك» يمنع اجتماع سؤالين من معنى واحد في ورقة
+    if ((m = line.match(EX_RX.sec))) { sec = m[1]; out.bank = out.bank || {}; out.bank[sec] = +exDigits(m[2]); cur = null; last = ''; continue; }
+    if (cur && (m = line.match(EX_RX.same))) { cur.g = m[1]; last = ''; continue; }
     if (!cur && (m = line.match(EX_RX.title))) { out.title = m[1].trim(); continue; }
     if (!cur && (m = line.match(EX_RX.lesson))) { out.lesson = m[1].trim(); continue; }
     if ((m = line.match(EX_RX.q)) && (m[3] || '').trim()) {
       const no = m[1] || m[2];
-      cur = { no: no ? +exDigits(no) : 0, q: m[3].trim(), opts: [], type: '', ansRaw: '', hasAns: false, mark: 0, marked: -1 };
+      cur = { no: no ? +exDigits(no) : 0, q: m[3].trim(), opts: [], type: '', ansRaw: '', hasAns: false, mark: 0, marked: -1, sec };
       items.push(cur); last = 'q';
       continue;
     }
@@ -77,7 +82,7 @@ function exParse(text) {
   return out;
 }
 function exResolve(c) {
-  const q = { id: uid(), type: '', q: c.q.trim(), opts: c.opts.map((o) => o.text.trim()), ans: null, mark: c.mark > 0 ? c.mark : 1, bad: '' };
+  const q = { id: uid(), type: '', q: c.q.trim(), opts: c.opts.map((o) => o.text.trim()), ans: null, mark: c.mark > 0 ? c.mark : 1, bad: '', ...(c.sec ? { s: c.sec } : {}), ...(c.g ? { g: c.g } : {}) };
   const t = exNorm(c.type), r = c.ansRaw.trim();
   const tfOpts = q.opts.length === 2 && q.opts.every((o) => exBool(o) !== null) && exBool(q.opts[0]) !== exBool(q.opts[1]);
   q.type = /صح|خطا/.test(t) ? 'tf' : /نص|مقال|قصير|كتاب|اكمل|اذكر|عرف|علل/.test(t) ? 'text' : /اختيار|متعدد/.test(t) ? 'mc'
@@ -109,10 +114,10 @@ function exResolve(c) {
 }
 // الأسئلة نصاً (للتعديل): التنسيق نفسه الذي تُقرأ به
 function exText(x) {
-  return [`العنوان: ${x.title}`, x.lesson ? `الدرس: ${x.lesson}` : '', '', ...x.qs.map((q, i) => [`س${i + 1}: ${q.q}`,
+  return [`العنوان: ${x.title}`, x.lesson ? `الدرس: ${x.lesson}` : '', '', ...x.qs.map((q, i) => [x.bank && q.s && (!i || x.qs[i - 1].s !== q.s) ? `القسم: ${q.s} | ${x.bank[q.s]}\n` : '', `س${i + 1}: ${q.q}`,
     ...(q.type === 'mc' ? q.opts.map((o, j) => `${LETTERS[j]}) ${o}`) : []), q.type === 'tf' ? 'النوع: صح وخطأ' : q.type === 'text' ? 'النوع: مقالي' : '',
     q.type === 'mc' ? `الإجابة: ${LETTERS[q.ans]}` : q.type === 'tf' ? `الإجابة: ${q.ans ? 'صح' : 'خطأ'}` : q.ans ? `الإجابة: ${q.ans}` : '',
-    q.mark !== 1 ? `الدرجة: ${q.mark}` : '', ''].filter((l, k, a) => l || k === a.length - 1).join('\n'))].join('\n').trim();
+    q.mark !== 1 ? `الدرجة: ${q.mark}` : '', q.g ? `متشابه: ${q.g}` : '', ''].filter((l, k, a) => l || k === a.length - 1).join('\n'))].join('\n').trim();
 }
 const EX_EXAMPLE = `العنوان: اختبار قصير في الطهارة
 الدرس: الطهارة وأقسام المياه
@@ -147,7 +152,24 @@ ${EX_EXAMPLE}
 // ---- الحساب ----
 const exams = () => (T.exams = Array.isArray(T.exams) ? T.exams : []);
 const exOf = (id) => exams().find((x) => x.id === id);
-const exTotal = (x) => x.qs.reduce((n, q) => n + q.mark, 0);
+const exSum = (qs) => qs.reduce((n, q) => n + q.mark, 0);
+// بنك الأسئلة (x.bank = { القسم: عدد أسئلته في الورقة }): لكل طالب ورقة مختلفة، ودرجات أسئلة القسم الواحد متساوية
+const exTotal = (x) => (x.bank ? Object.entries(x.bank).reduce((n, [s, k]) => n + k * (x.qs.find((q) => q.s === s) || { mark: 0 }).mark, 0) : exSum(x.qs));
+const exCount = (x) => (x.bank ? Object.values(x.bank).reduce((a, b) => a + b, 0) : x.qs.length);
+// أسئلة ورقة الطالب: ما طُبع في ورقته (r.qs) أو كل أسئلة الاختبار
+const exQsOf = (x, r) => (x.bank ? ((r && r.qs) || []).map((id) => x.qs.find((q) => q.id === id)).filter(Boolean) : x.qs);
+// سبب يمنع حفظ البنك
+function exBankBad(P) {
+  if (!P.bank) return '';
+  if (P.qs.some((q) => !q.s)) return 'بعض الأسئلة قبل أول سطر «القسم»';
+  for (const [s, k] of Object.entries(P.bank)) {
+    const l = P.qs.filter((q) => q.s === s), n = new Set(l.map((q) => q.g || q.id)).size;
+    if (n < k) return `قسم «${s}» لا يكفي: فيه ${n} من المعاني المختلفة والمطلوب ${k}`;
+    if (l.some((q) => q.mark !== l[0].mark)) return `درجات أسئلة قسم «${s}» غير متساوية`;
+    if (l.some((q) => q.type === 'text')) return `قسم «${s}» فيه سؤال مقالي، والأوراق المختلفة للاختيار والصح والخطأ فقط`;
+  }
+  return '';
+}
 const exRes = (x, cls) => ((x.res = x.res || {})[cls] = x.res[cls] || {});
 // درجة السؤال: الاختيار والصح/الخطأ تُصحَّح بالمقارنة، والمقالي بما يضعه المعلم
 function exQScore(q, r) {
@@ -159,10 +181,10 @@ function exQScore(q, r) {
 function exScore(x, r) {
   if (!r || r.abs) return null;
   if (typeof r.s === 'number') return r.s;
-  const qs = x.qs.map((q) => exQScore(q, r));
+  const qs = exQsOf(x, r).map((q) => exQScore(q, r));
   return qs.some((v) => v !== null) ? qs.reduce((n, v) => n + (v || 0), 0) : null;
 }
-const exDone = (x, r) => r && !r.abs && (typeof r.s === 'number' || x.qs.every((q) => exQScore(q, r) !== null));
+const exDone = (x, r) => r && !r.abs && (typeof r.s === 'number' || (!!exQsOf(x, r).length && exQsOf(x, r).every((q) => exQScore(q, r) !== null)));
 function exStats(x, cls) {
   const R = exRes(x, cls), list = studentsIn(cls), sc = list.map((s) => exScore(x, R[s.id])).filter((v) => v !== null), tot = exTotal(x);
   return { n: list.length, done: list.filter((s) => exDone(x, R[s.id])).length, abs: list.filter((s) => R[s.id] && R[s.id].abs).length, sc, tot,
@@ -211,7 +233,7 @@ function viewExams() {
     ${list.length ? `<div class="ex-list">${list.map((x) => {
       const cls = Object.keys(x.res || {}).filter((c) => clsOf(c));
       return `<button type="button" class="ex-card" data-act="go" data-h="#exams/${x.id}"><i>${ic('file-pen')}</i><span class="grow"><b>${esc(x.title)}</b>
-        <small><em>${x.qs.length} أسئلة</em><em>الدرجة ${fmtScore(exTotal(x))}</em>${cls.map((c) => { const st = exStats(x, c); return st.sc.length ? `<em class="ok">${esc(clsOf(c).name)}: ${fmtScore(Math.round(st.avg * 10) / 10)}</em>` : ''; }).join('')}</small></span>${ic('next', 'chev')}</button>`;
+        <small><em>${exCount(x)} أسئلة</em>${x.bank ? '<em>ورقة لكل طالب</em>' : ''}<em>الدرجة ${fmtScore(exTotal(x))}</em>${cls.map((c) => { const st = exStats(x, c); return st.sc.length ? `<em class="ok">${esc(clsOf(c).name)}: ${fmtScore(Math.round(st.avg * 10) / 10)}</em>` : ''; }).join('')}</small></span>${ic('next', 'chev')}</button>`;
     }).join('')}</div>`
     : `<div class="home-empty"><i>${ic('file-pen')}</i><h2>أول اختبار لك</h2><p>اكتب الدرس، وانسخ الطلب الجاهز إلى Claude، ثم الصق الأسئلة. تطبعها بنموذجين، وتصحّحها بالضغط، فتنتقل الدرجة إلى أعمال السنة.</p><button type="button" class="blue-btn" data-act="ex-new">${ic('plus')} اختبار جديد</button></div>`}`;
 }
@@ -236,19 +258,20 @@ function exForm() {
 }
 // المعاينة وزر الحفظ: يتحدثان مع الكتابة وحدهما، فلا تُعاد خانة الكتابة ولا يُغلق المفتاح
 function exTail() {
-  const P = exD.text.trim() ? exParse(exD.text) : null, bad = P ? P.qs.filter((q) => q.bad) : [];
+  const P = exD.text.trim() ? exParse(exD.text) : null, bad = P ? P.qs.filter((q) => q.bad) : [], bb = P && P.qs.length ? exBankBad(P) : '';
   const graded = exD.id && Object.values(exOf(exD.id).res || {}).some((r) => Object.keys(r).length);
   return `${exPrevHTML(P)}
     ${P && P.qs.length ? `<div class="sm-card"><label>عنوان الاختبار<input id="exTitle" data-input="ex-f" data-f="title" value="${esc(exD.title ?? P.title ?? '')}" placeholder="${esc(P.title || exD.topic || 'اختبار قصير')}"></label>
       <p class="hint">تنتقل درجته إلى أعمال السنة في بند:</p><div class="chips">${[...T.yw.map((y) => [y.k, y.name]), ['', 'لا تنقلها']].map(([k, n]) => `<button type="button" class="chip${exD.yw === k ? ' on' : ''}" data-act="ex-yw" data-k="${k}">${esc(n)}</button>`).join('')}</div>
       ${graded ? '<p class="hint red">صُحّح هذا الاختبار: الأسئلة التي لم يتغير نصها تبقى إجابات الطلاب عليها.</p>' : ''}
-      <button type="button" class="blue-btn wide" data-act="ex-save"${bad.length ? ' disabled' : ''}>${ic('check')} احفظ الاختبار (${P.qs.length} أسئلة)</button>
-      ${bad.length ? `<p class="hint red center">صحّح الأسئلة المعلّمة بالأحمر أولاً (${bad.length})</p>` : ''}</div>` : ''}`;
+      <button type="button" class="blue-btn wide" data-act="ex-save"${bad.length || bb ? ' disabled' : ''}>${ic('check')} احفظ الاختبار (${P.qs.length} أسئلة)</button>
+      ${bb ? `<p class="hint red center">${esc(bb)}</p>` : ''}${bad.length ? `<p class="hint red center">صحّح الأسئلة المعلّمة بالأحمر أولاً (${bad.length})</p>` : ''}</div>` : ''}`;
 }
 function exPrevHTML(P) {
   if (!P) return '';
   if (!P.qs.length) return '<p class="hint red center">لم أجد أسئلة. يبدأ كل سؤال بـ«س1:» أو «1-».</p>';
-  return `<div class="sm-card"><h4 class="ex-step">المعاينة: ${P.qs.length} أسئلة | الدرجة ${fmtScore(P.qs.reduce((n, q) => n + q.mark, 0))}</h4>
+  return `<div class="sm-card"><h4 class="ex-step">المعاينة: ${P.bank ? `بنك من ${P.qs.length} سؤالاً` : `${P.qs.length} أسئلة`} | الدرجة ${fmtScore(exTotal(P))}</h4>
+    ${P.bank ? `<p class="hint">لكل طالب ورقة مختلفة فيها ${exCount(P)} سؤالاً: ${Object.entries(P.bank).map(([s, k]) => `${esc(s)} ${k}`).join('، ')}</p>` : ''}
     ${P.qs.map((q, i) => `<div class="ex-q${q.bad ? ' bad' : ''}"><b>س${i + 1}: ${esc(q.q)}</b> <em>${{ mc: 'اختيار', tf: 'صح وخطأ', text: 'مقالي' }[q.type]}${q.mark !== 1 ? ` | ${fmtScore(q.mark)} درجات` : ''}</em>
       ${q.type === 'mc' ? `<ol class="ex-opts">${q.opts.map((o, j) => `<li class="${q.ans === j ? 'ok' : ''}"><span>${LETTERS[j]})</span> ${esc(o)}</li>`).join('')}</ol>` : ''}
       ${q.type === 'tf' && q.ans !== null ? `<p class="ex-a">الإجابة: ${q.ans ? 'صح' : 'خطأ'}</p>` : ''}${q.type === 'text' && q.ans ? `<p class="ex-a">الإجابة: ${esc(q.ans)}</p>` : ''}
@@ -282,7 +305,7 @@ document.addEventListener('change', async (e) => {
 });
 Acts['ex-save'] = () => {
   const P = exParse(exD.text);
-  if (!P.qs.length || P.qs.some((q) => q.bad)) return;
+  if (!P.qs.length || P.qs.some((q) => q.bad) || exBankBad(P)) return;
   const title = (exD.title || '').trim() || P.title || exD.topic.trim() || 'اختبار قصير';
   let x = exD.id && exOf(exD.id);
   if (x) {
@@ -294,6 +317,7 @@ Acts['ex-save'] = () => {
     x = { id: uid(), title, lesson: P.lesson || exD.topic.trim(), d: today(), yw: exD.yw, qs: P.qs.map(({ bad, ...q }) => q), res: {} };
     exams().push(x);
   }
+  if (P.bank) x.bank = P.bank; else delete x.bank;
   for (const s of T.students) exToYW(s.id);
   exD = null;
   save(); closeSheet(); go(`#exams/${x.id}`, true); toast('حُفظ الاختبار');
@@ -303,16 +327,17 @@ Acts['ex-save'] = () => {
 function viewExam(x) {
   return `<header class="cls-h"><button type="button" class="round" data-act="go" data-h="#exams" aria-label="رجوع">${ic('back')}</button><h1>${esc(x.title)}</h1>
       <div class="round-btns"><button type="button" class="round" data-act="ex-more" data-id="${x.id}" aria-label="خيارات">${ic('more')}</button></div></header>
-    <section class="ex-hero"><div><b>${x.qs.length}</b><small>أسئلة</small></div><div><b>${fmtScore(exTotal(x))}</b><small>الدرجة</small></div><div><b>${esc(x.yw ? (T.yw.find((y) => y.k === x.yw) || {}).name || '-' : '-')}</b><small>في أعمال السنة</small></div></section>
+    <section class="ex-hero"><div><b>${exCount(x)}</b><small>${x.bank ? `من ${x.qs.length} سؤالاً` : 'أسئلة'}</small></div><div><b>${fmtScore(exTotal(x))}</b><small>الدرجة</small></div><div><b>${esc(x.yw ? (T.yw.find((y) => y.k === x.yw) || {}).name || '-' : '-')}</b><small>في أعمال السنة</small></div></section>
     ${x.lesson ? `<p class="hint ex-lesson">${ic('book-open')} ${esc(x.lesson)}</p>` : ''}
     <div class="card om-card"><h3>${ic('pencil')} اختبار التضليل</h3>
-      <button type="button" class="om-step" data-act="om-print"><i>1</i><span><b>اطبع ورقة لكل طالب</b><small>باسمه وفصله، والأسئلة ودوائرها في الورقة نفسها</small></span>${ic('print')}</button>
-      <button type="button" class="om-step" data-act="om-open" data-ex="${x.id}"${x.lays ? '' : ' disabled'}><i>2</i><span><b>صحّح بالكاميرا</b><small>${x.lays ? 'مرّر الأوراق أمام الجوال، فتُصحَّح وتُرصد وحدها' : 'بعد طباعة الأوراق'}</small></span>${ic('camera')}</button></div>
-    <details class="ex-old"><summary>طباعة عادية بلا تضليل، وإرسال الأوراق إلى Claude</summary>
+      <button type="button" class="om-step" data-act="om-print"><i>1</i><span><b>اطبع ورقة لكل طالب</b><small>${x.bank ? 'أسئلة كل طالب مختلفة، والأوراق نفسها في كل فصل' : 'باسمه وفصله، والأسئلة ودوائرها في الورقة نفسها'}</small></span>${ic('print')}</button>
+      <button type="button" class="om-step" data-act="om-open" data-ex="${x.id}"${x.lays ? '' : ' disabled'}><i>2</i><span><b>صحّح بالكاميرا</b><small>${x.lays ? 'مرّر الأوراق أمام الجوال، فتُصحَّح وتُرصد وحدها' : 'بعد طباعة الأوراق'}</small></span>${ic('camera')}</button>
+      ${x.bank ? `<button type="button" class="ghost-btn wide om-keys" data-act="om-keys">${ic('print')} اطبع مفاتيح إجابات الأوراق</button>` : ''}</div>
+    ${x.bank ? '' : `<details class="ex-old"><summary>طباعة عادية بلا تضليل، وإرسال الأوراق إلى Claude</summary>
     <div class="card"><h3>${ic('print')} الطباعة</h3><div class="ex-print">
       <button type="button" class="ghost-btn" data-act="ex-print" data-m="a">نموذج أ</button><button type="button" class="ghost-btn" data-act="ex-print" data-m="b">نموذج ب</button><button type="button" class="ghost-btn" data-act="ex-print" data-m="key">نموذج الإجابة</button></div>
       <p class="hint">نموذج ب: الأسئلة نفسها بترتيب آخر حتى لا ينقل الطالب من جاره.</p></div>
-    <button type="button" class="scan-bar" data-act="scan-open" data-ex="${x.id}"><i>${ic('camera')}</i><span><b>صوّر أوراق الطلاب</b><small>تُجمع في ملف PDF ترسله إلى Claude ليصححها</small></span>${ic('next', 'chev')}</button></details>
+    <button type="button" class="scan-bar" data-act="scan-open" data-ex="${x.id}"><i>${ic('camera')}</i><span><b>صوّر أوراق الطلاب</b><small>تُجمع في ملف PDF ترسله إلى Claude ليصححها</small></span>${ic('next', 'chev')}</button></details>`}
     <div class="card"><h3>${ic('check')} الدرجات</h3>${T.classes.length ? T.classes.map((c) => { const st = exStats(x, c.id); return `<button type="button" class="ex-cls" data-act="go" data-h="#exams/${x.id}/${c.id}"><span class="grow"><b>${esc(c.name)}</b>
       <small>${st.done || st.sc.length ? `صُحّح ${st.done} من ${st.n}${st.sc.length ? ` | المتوسط ${fmtScore(Math.round(st.avg * 10) / 10)} من ${fmtScore(st.tot)}` : ''}` : 'لم يُصحَّح بعد'}</small></span><span class="blue-btn sm">صحّح</span></button>`; }).join('') : '<p class="hint">أضف فصلاً أولاً.</p>'}</div>`;
 }
@@ -351,9 +376,9 @@ Acts['ex-print'] = (el) => {
 let exGr = null;
 function viewExGrade(x, cls) {
   const R = exRes(x, cls), st = exStats(x, cls), tot = exTotal(x);
-  const hard = x.qs.filter((q) => q.type !== 'text').map((q) => { const got = Object.values(R).filter((r) => !r.abs && (r.a || {})[q.id] !== undefined); return { q, n: got.length, ok: got.filter((r) => r.a[q.id] === q.ans).length }; }).filter((h) => h.n).sort((a, b) => a.ok / a.n - b.ok / b.n).slice(0, 3);
+  const hard = x.qs.filter((q) => q.type !== 'text').map((q) => { const got = Object.values(R).filter((r) => !r.abs && (r.a || {})[q.id] !== undefined); return { q, n: got.length, ok: got.filter((r) => r.a[q.id] === q.ans).length }; }).filter((h) => h.n >= (x.bank ? 3 : 1)).sort((a, b) => a.ok / a.n - b.ok / b.n).slice(0, 3);
   return `<header class="cls-h"><button type="button" class="round" data-act="go" data-h="#exams/${x.id}" aria-label="رجوع">${ic('back')}</button><h1>${esc(clsOf(cls).name)}</h1>
-      <div class="round-btns"><button type="button" class="round" data-act="scan-open" data-ex="${x.id}" data-cls="${cls}" aria-label="صوّر أوراق الفصل" title="صوّر أوراق الفصل">${ic('camera')}</button><button type="button" class="round" data-act="ex-res-print" aria-label="اطبع النتائج">${ic('print')}</button></div></header>
+      <div class="round-btns"><button type="button" class="round" data-act="scan-open" data-ex="${x.id}" data-cls="${cls}"${x.bank ? ' hidden' : ''} aria-label="صوّر أوراق الفصل" title="صوّر أوراق الفصل">${ic('camera')}</button><button type="button" class="round" data-act="ex-res-print" aria-label="اطبع النتائج">${ic('print')}</button></div></header>
     <p class="hint ex-lesson">${ic('file-pen')} ${esc(x.title)} | الدرجة ${fmtScore(tot)}</p>
     ${x.lays ? `<button type="button" class="scan-bar" data-act="om-open" data-ex="${x.id}"><i>${ic('camera')}</i><span><b>صحّح بالكاميرا</b><small>أوراق التضليل: تُصحَّح وتُرصد وحدها</small></span>${ic('next', 'chev')}</button>` : ''}
     ${st.sc.length ? `<section class="ex-hero"><div><b>${fmtScore(Math.round(st.avg * 10) / 10)}</b><small>المتوسط</small></div><div><b>${fmtScore(st.hi)}</b><small>الأعلى</small></div><div><b>${fmtScore(st.lo)}</b><small>الأدنى</small></div><div><b>${st.pass} من ${st.sc.length}</b><small>نجحوا</small></div></section>
@@ -368,9 +393,9 @@ function exGradeHTML() {
   const x = exOf(UI.ex), s = stuOf(exGr.sid);
   if (!x || !s) return '';
   const R = exRes(x, UI.exCls), r = R[s.id] || {}, v = exScore(x, r), tot = exTotal(x);
-  const qs = exModel(x, exGr.b);
+  const qs = x.bank ? omPaperOf(x, s) : exModel(x, exGr.b);
   return `<div class="ev-head small">${AVATAR}<b>${esc(s.name)}</b><span class="ex-live">${r.abs ? 'غائب' : `${v === null ? '-' : fmtScore(v)} / ${fmtScore(tot)}`}</span></div>
-    <div class="chips ex-mode"><button type="button" class="chip${exGr.b ? '' : ' on'}" data-act="ex-b" data-b="">نموذج أ</button><button type="button" class="chip${exGr.b ? ' on' : ''}" data-act="ex-b" data-b="1">نموذج ب</button>
+    <div class="chips ex-mode">${x.bank ? `<span class="hint">ورقة رقم ${omNo(x, s)}</span>` : `<button type="button" class="chip${exGr.b ? '' : ' on'}" data-act="ex-b" data-b="">نموذج أ</button><button type="button" class="chip${exGr.b ? ' on' : ''}" data-act="ex-b" data-b="1">نموذج ب</button>`}
       <button type="button" class="chip${exGr.quick ? ' on' : ''}" data-act="ex-quick">الدرجة فقط</button><button type="button" class="chip${r.abs ? ' on red-on' : ''}" data-act="ex-abs">غائب</button></div>
     ${r.abs ? '' : exGr.quick ? `<form data-submit="ex-quick-save"><input id="exQ" class="big-in" inputmode="decimal" enterkeyhint="next" value="${typeof r.s === 'number' ? r.s : ''}" placeholder="${fmtScore(tot)}"><button class="blue-btn wide">${ic('check')} احفظ والتالي</button></form>`
     : `<p class="hint">اضغط ما أجاب به الطالب، فيُصحَّح وحده.</p>${qs.map(({ q, order }, i) => { const a = (r.a || {})[q.id], qv = exQScore(q, r); return `<div class="ex-g${qv === null ? '' : qv >= q.mark ? ' ok' : qv > 0 ? ' half' : ' no'}"><p><b>س${i + 1}:</b> ${esc(q.q)} <em>(${fmtScore(q.mark)})</em></p>
@@ -384,6 +409,8 @@ function exAfter() { const r = exR(); r.at = Date.now(); exToYW(exGr.sid); save(
 Acts['ex-a'] = (el) => {
   const r = exR(), q = exOf(UI.ex).qs.find((z) => z.id === el.dataset.q), v = q.type === 'tf' ? el.dataset.v === 't' : Number(el.dataset.v);
   r.a = r.a || {};
+  // التصحيح باليد من بنك: أسئلة الطالب هي أسئلة ورقته
+  if (exOf(UI.ex).bank && !r.qs) r.qs = omPaperOf(exOf(UI.ex), stuOf(exGr.sid)).map((o) => o.q.id);
   if (r.a[q.id] === v) delete r.a[q.id]; else r.a[q.id] = v;
   delete r.s;
   if (navigator.vibrate) navigator.vibrate(10);
