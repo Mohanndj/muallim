@@ -215,20 +215,21 @@ let omP = null;
 const omHasRes = (x, s) => { const r = ((x.res || {})[s.cls] || {})[s.id]; return !!(r && !r.abs && exScore(x, r) !== null); };
 Acts['om-print'] = () => {
   const x = exOf(UI.ex);
-  omP = { cls: T.classes.length === 1 ? [T.classes[0].id] : [], off: {}, two: false, spare: 2 };
+  // كل الفصول مختارة من البداية: لا تخرج أوراق بلا أسماء لأن المعلم لم يختر فصلاً
+  omP = { cls: T.classes.filter((c) => studentsIn(c.id).length).map((c) => c.id), off: {}, two: false, spare: 0 };
   // من اختُبر من قبل لا تُطبع له ورقة (يمكن إضافته بالضغط على اسمه)
   for (const s of T.students) if (omHasRes(x, s)) omP.off[s.id] = 1;
   openSheet(omPrintHTML(), omPrintHTML, 'gray');
 };
 const omPick = () => omP.cls.flatMap((c) => studentsIn(c)).filter((s) => !omP.off[s.id]);
 function omPrintHTML() {
-  const n = omPick().length + omP.spare;
+  const k = omPick().length, n = k + omP.spare;
   return `<h3>${ic('print')} أوراق التضليل</h3>
     <div class="sm-card"><p class="hint">الفصول</p><div class="chips">${T.classes.map((c) => `<button type="button" class="chip${omP.cls.includes(c.id) ? ' on' : ''}" data-act="om-cls" data-id="${c.id}">${esc(c.name)}</button>`).join('') || '<span class="hint">لا فصول بعد: ستُطبع أوراق بلا أسماء.</span>'}</div>
       ${omP.cls.length ? `<p class="hint">ورقة لكل اسم أزرق؛ اضغط الاسم لتستثنيه أو تضيفه. من رُصدت درجته مستثنى.</p>${omP.cls.map((c) => `<div class="chips om-names">${studentsIn(c).map((s) => `<button type="button" class="chip${omP.off[s.id] ? '' : ' on'}" data-act="om-stu" data-id="${s.id}">${esc(s.name)}</button>`).join('')}</div>`).join('')}` : ''}
       ${exOf(UI.ex).bank ? '<p class="hint">كل طالب في الفصل أسئلته مختلفة، وأوراق الفصول الأخرى هي نفسها بالترتيب.</p>' : `<p class="hint">ترتيب الأسئلة</p><div class="chips"><button type="button" class="chip${omP.two ? '' : ' on'}" data-act="om-two" data-v="">واحد للجميع</button><button type="button" class="chip${omP.two ? ' on' : ''}" data-act="om-two" data-v="1">نموذجان بالتناوب</button></div>`}
       <p class="hint">أوراق احتياطية بلا اسم</p><div class="chips">${[0, 2, 5].map((k) => `<button type="button" class="chip${omP.spare === k ? ' on' : ''}" data-act="om-spare" data-n="${k}">${k}</button>`).join('')}</div>
-      <button type="button" class="blue-btn wide" data-act="om-go"${n ? '' : ' disabled'}>${ic('print')} جهّز الأوراق (${n})</button></div><div id="omOut"></div>`;
+      <button type="button" class="blue-btn wide" data-act="om-go"${n ? '' : ' disabled'}>${ic('print')} ${k ? `جهّز الأوراق (${k} بالأسماء${omP.spare ? ` و${omP.spare} بلا اسم` : ''})` : `جهّز ${n} بلا أسماء`}</button></div><div id="omOut"></div>`;
 }
 Acts['om-cls'] = (el) => { const c = el.dataset.id; omP.cls = omP.cls.includes(c) ? omP.cls.filter((z) => z !== c) : [...omP.cls, c]; refresh(); };
 Acts['om-stu'] = (el) => { const s = el.dataset.id; if (omP.off[s]) delete omP.off[s]; else omP.off[s] = 1; refresh(); };
