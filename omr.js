@@ -1,0 +1,521 @@
+'use strict';
+// الإصدار ٣١: ورقة التضليل باسم كل طالب، وتصحيحها بالكاميرا، ورصد الدرجة وحدها.
+// الورقة: أربع علامات في الزوايا، وشريط مربعات أعلاها يحمل رقم الاختبار والطالب والتخطيط والصفحة، والدوائر بجانب الاختيارات نفسها.
+// موضع كل دائرة بالمليمتر محفوظ مع الاختبار (x.lays)، فالتصحيح يعرف مكانها ولا يقرأ نصاً ولا يخمّن: غير الواضح يُعرض على المعلم.
+// القراءة كلها داخل الجوال بلا مكتبات ولا إنترنت، ولا تُحفظ صور الأوراق.
+// x.lays = { [رقم]: { r: نصف قطر الدائرة، pg: [[[qid, بصمة الاختيارات, [[قيمة الاختيار, x, y]...]]...] لكل صفحة] } }
+
+// ---- هندسة الورقة (مم) ----
+const OM = { W: 210, H: 297, F: 9, c: [[12, 12], [198, 12], [198, 285], [12, 285]], bits: 56, cw: 2.3, cx: 40.6, cy: 12, ch: 5 };
+const OM_BLANK = -1; // سؤال لم يجب عنه الطالب: درجته صفر
+const omHash = (str, bits) => { let h = 2166136261; for (const c of String(str)) h = Math.imul(h ^ c.codePointAt(0), 16777619) >>> 0; h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0; h = (h ^ (h >>> 13)) >>> 0; return h % (2 ** bits); };
+const omQSig = (q) => omHash(`${q.type}|${q.opts.join('|')}`, 30).toString(36);
+const omStuCode = (sid) => omHash(sid, 24) || 1; // صفر: ورقة احتياطية بلا اسم
+const omCrc = (bits) => bits.reduce((c, b) => { const t = ((c >> 7) & 1) ^ b; c = (c << 1) & 255; return t ? c ^ 7 : c; }, 0x5a);
+const omBits = (v, n) => Array.from({ length: n }, (_, i) => Math.floor(v / 2 ** (n - 1 - i)) % 2);
+const omVal = (bits) => bits.reduce((a, b) => a * 2 + b, 0);
+// ١٠١٠ + الاختبار ١٣ + الطالب ٢٤ + التخطيط ٥ + الصفحة ٢ + التحقق ٨
+function omEncode(ex, stu, lay, page) {
+  const body = [...omBits(omHash(ex, 13), 13), ...omBits(stu, 24), ...omBits(lay, 5), ...omBits(page, 2)];
+  return [1, 0, 1, 0, ...body, ...omBits(omCrc(body), 8)];
+}
+function omDecode(b) {
+  if (b[0] !== 1 || b[1] !== 0 || b[2] !== 1 || b[3] !== 0) return null;
+  const body = b.slice(4, 48);
+  if (omCrc(body) !== omVal(b.slice(48, 56))) return null;
+  return { ex: omVal(body.slice(0, 13)), stu: omVal(body.slice(13, 37)), lay: omVal(body.slice(37, 42)), page: omVal(body.slice(42, 44)) };
+}
+
+// ---- تخطيط الورقة: أكبر خط يسع الأسئلة في صفحة واحدة ----
+// خط الورقة من ملفات التطبيق نفسه (Amiri، برخصة OFL)، فيُطبع بلا إنترنت ويتطابق القياس مع المطبوع
+const OM_FONT = 'OmAmiri, Amiri, "Times New Roman", serif';
+let omFontData = null;
+async function omFonts(w) {
+  try {
+    omFontData = omFontData || await Promise.all(['400', '700'].map(async (k) => { const r = await fetch(`amiri-${k}.woff2`); if (!r.ok) throw new Error('font'); return [k, await r.arrayBuffer()]; }));
+    for (const [weight, buf] of omFontData) { const f = new w.FontFace('OmAmiri', buf.slice(0), { weight }); await f.load(); w.document.fonts.add(f); }
+  } catch { omFontData = null; }
+}
+let omCtx = null;
+function omWidth(t, size, bold) {
+  omCtx.font = `${bold ? 700 : 400} 100px ${OM_FONT}`;
+  return (omCtx.measureText(t).width * size) / 100;
+}
+function omWrap(t, size, bold, w, first = w) {
+  const out = []; let cur = '';
+  for (const word of String(t).split(/\s+/)) {
+    const next = cur ? `${cur} ${word}` : word;
+    if (cur && omWidth(next, size, bold) > (out.length ? w : first)) { out.push(cur); cur = word; } else cur = next;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+const omAr = (n) => String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]);
+// سؤال واحد: ارتفاعه ونصوصه ودوائره، والإحداثيات من أعلى يمين العمود
+function omBlock(o, i, colW, s, showMark) {
+  const { q, order } = o, fs = 4.1 * s, lh = 4.8 * s, r = omR(s), txt = [], bub = [];
+  const head = `${omAr(i + 1)}. ${q.q}${showMark ? ` (${omAr(fmtScore(q.mark))})` : ''}`;
+  const tf = q.type === 'tf', tw = tf ? 2 * (r * 2 + 1.2 + omWidth('خطأ', fs, false)) + 5 : 0;
+  const lines = omWrap(head, fs, true, colW, colW - tw);
+  lines.forEach((l, k) => txt.push({ x: 0, y: lh * k + lh * 0.72, t: l, s: fs, b: 1 }));
+  let y = lh * lines.length;
+  if (tf) {
+    const cell = tw / 2;
+    [[true, 'صح', 'ص'], [false, 'خطأ', 'خ']].forEach(([v, n, c], k) => { const x = colW - tw + 3 + cell * k; bub.push({ v, x: x + r, y: lh * 0.52, c }); txt.push({ x: x + r * 2 + 0.9, y: lh * 0.72, t: n, s: fs }); });
+    return { h: Math.max(y, 2 * r + 1.4) + 1.2 * s, txt, bub };
+  }
+  if (q.type === 'mc') {
+    const need = order.map((j) => omWidth(q.opts[j], fs, false) + r * 2 + 0.9 + 2.2), rowH = Math.max(lh, 2 * r + 0.5);
+    let per = 1;
+    for (const k of [order.length, Math.ceil(order.length / 2)]) {
+      const fits = [];
+      for (let a = 0; a < order.length; a += k) fits.push(need.slice(a, a + k).reduce((n, v) => n + v, 0) <= colW);
+      if (fits.every(Boolean)) { per = k; break; }
+    }
+    for (let a = 0; a < order.length; a += per) {
+      const row = order.slice(a, a + per), nw = need.slice(a, a + per), eq = nw.every((v) => v <= colW / per), slack = (colW - nw.reduce((n, v) => n + v, 0)) / row.length;
+      let x = 0, rows = 1;
+      row.forEach((j, k) => {
+        bub.push({ v: j, x: x + r, y: y + rowH / 2, c: LETTERS[a + k] });
+        const ls = omWrap(q.opts[j], fs, false, per === 1 ? colW - r * 2 - 0.9 : 1e9);
+        ls.forEach((l, z) => txt.push({ x: x + r * 2 + 0.9, y: y + rowH / 2 + fs * 0.24 + z * lh, t: l, s: fs }));
+        rows = Math.max(rows, ls.length);
+        x += eq ? colW / per : nw[k] + slack;
+      });
+      y += rowH + (rows - 1) * lh;
+    }
+  }
+  const lns = [];
+  if (q.type === 'text') for (let k = 0; k < Math.max(2, Math.ceil(q.mark * 1.5)); k++) { y += 8; lns.push(y); }
+  return { h: y + 0.8 * s, txt, bub, lns };
+}
+const omR = (s) => Math.min(2.5, Math.max(1.95, 2 * s));
+function omLayout(x, b) {
+  const qs = exModel(x, b), showMark = !qs.every((o) => o.q.mark === qs[0].q.mark), top = 36.5, bot = 279;
+  const fit = (s, cols) => {
+    const gap = 7, colW = (186 - gap * (cols - 1)) / cols, pages = [[]];
+    let c = 0, y = top;
+    qs.forEach((o, i) => {
+      const B = omBlock(o, i, colW, s, showMark);
+      if (y + B.h > bot && y > top) { c++; y = top; if (c === cols) { c = 0; pages.push([]); } }
+      pages[pages.length - 1].push({ ...B, q: o.q, x: 198 - c * (colW + gap), y, c });
+      y += B.h;
+    });
+    return { s, cols, pages };
+  };
+  let L = null;
+  for (const s of [1.5, 1.4, 1.3, 1.2, 1.1, 1, 0.95, 0.9, 0.86, 0.82]) {
+    for (const cols of qs.length > 12 ? [2] : [1, 2]) { L = fit(s, cols); if (L.pages.length === 1) break; }
+    if (L.pages.length === 1) break;
+  }
+  if (L.pages.length > 1) L = fit(1, 2);
+  // ما بقي من ارتفاع الصفحة يُوزَّع بين الأسئلة
+  for (const pg of L.pages) for (let c = 0; c < L.cols; c++) {
+    const col = pg.filter((B) => B.c === c);
+    if (!col.length) continue;
+    const z = col[col.length - 1], add = Math.min(5, (bot - z.y - z.h) / col.length);
+    if (add > 0) col.forEach((B, k) => { B.y += add * k; });
+  }
+  return L;
+}
+const omN = (v) => Math.round(v * 100) / 100;
+// يحفظ مواضع الدوائر مع الاختبار ويعيد رقم التخطيط (الأوراق المطبوعة قبل تعديل الاختبار تبقى مقروءة)
+function omSaveLay(x, L) {
+  const lay = { r: omR(L.s), pg: L.pages.map((pg) => pg.filter((B) => B.bub.length).map((B) => [B.q.id, omQSig(B.q), B.bub.map((u) => [u.v, omN(B.x - u.x), omN(B.y + u.y)])])) };
+  x.lays = x.lays || {};
+  const key = JSON.stringify(lay), hit = Object.keys(x.lays).find((k) => JSON.stringify(x.lays[k]) === key);
+  if (hit !== undefined) return Number(hit);
+  const n = (typeof x.layN === 'number' ? x.layN + 1 : 0) % 32;
+  x.layN = n; x.lays[n] = lay;
+  return n;
+}
+function omPageSVG(x, L, n, s, page) {
+  const t = (px, y, str, size, bold, anchor = 'start') => `<text x="${omN(px * 10)}" y="${omN(y * 10)}" font-size="${omN(size * 10)}"${bold ? ' font-weight="700"' : ''} text-anchor="${anchor}">${esc(str)}</text>`;
+  const sq = (cx, cy, w, f) => `<rect x="${omN((cx - w / 2) * 10)}" y="${omN((cy - w / 2) * 10)}" width="${omN(w * 10)}" height="${omN(w * 10)}" fill="${f}"/>`;
+  const u = OM.F / 7, r = omR(L.s), tot = exTotal(x), cls = s && clsOf(s.cls), P = L.pages.length;
+  const code = omEncode(x.id, s ? omStuCode(s.id) : 0, n, page);
+  const fitT = (str, size, w) => Math.min(size, (size * w) / Math.max(1, omWidth(str, size, true)));
+  const nm = s ? `الطالب: ${s.name}` : 'الطالب: ................................', cn = `الفصل: ${cls ? cls.name : '...............'}`, tl = x.title;
+  return `<svg class="pg" viewBox="0 0 2100 2970" xmlns="http://www.w3.org/2000/svg" direction="rtl" font-family='${OM_FONT}'>
+    ${OM.c.map(([cx, cy]) => sq(cx, cy, OM.F, '#000') + sq(cx, cy, u * 5, '#fff') + sq(cx, cy, u * 3, '#000')).join('')}
+    ${code.map((b, i) => (b ? `<rect x="${omN((OM.cx + i * OM.cw) * 10)}" y="${(OM.cy - OM.ch / 2) * 10}" width="${OM.cw * 10 + 0.4}" height="${OM.ch * 10}"/>` : '')).join('')}
+    <rect x="120" y="190" width="1860" height="95" rx="14" fill="none" stroke="#000" stroke-width="3"/>
+    ${t(195, 25.3, nm, fitT(nm, 5, 72), 1)}${t(98, 25.3, tl, fitT(tl, 4.6, 56), 1, 'middle')}${t(15, 25.3, cn, fitT(cn, 4.6, 48), 1, 'end')}
+    ${t(105, 33.6, `ظلّل دائرة الإجابة الصحيحة كاملةً بقلم أزرق أو أسود.   الدرجة: ........ / ${omAr(fmtScore(tot))}${P > 1 ? `   صفحة ${omAr(page + 1)} من ${omAr(P)}` : ''}`, 4, 0, 'middle')}
+    ${L.cols === 2 && L.pages[page].some((B) => B.c === 1) ? '<line x1="1050" y1="365" x2="1050" y2="2790" stroke="#000" stroke-width="2"/>' : ''}
+    ${L.pages[page].map((B) => B.txt.map((k) => t(B.x - k.x, B.y + k.y, k.t, k.s, k.b)).join('')
+      + B.bub.map((k) => `<circle cx="${omN((B.x - k.x) * 10)}" cy="${omN((B.y + k.y) * 10)}" r="${r * 10}" fill="none" stroke="#000" stroke-width="2.6"/><text x="${omN((B.x - k.x) * 10)}" y="${omN((B.y + k.y + r * 0.42) * 10)}" font-size="${omN(r * 13)}" fill="#777" text-anchor="middle">${k.c}</text>`).join('')
+      + (B.lns || []).map((ly) => `<line x1="${omN(B.x * 10)}" x2="${omN((B.x - (L.cols === 2 ? 89.5 : 186)) * 10)}" y1="${omN((B.y + ly) * 10)}" y2="${omN((B.y + ly) * 10)}" stroke="#888" stroke-width="2" stroke-dasharray="4 8"/>`).join('')).join('')}
+  </svg>`;
+}
+
+// ---- نافذة الطباعة ----
+let omP = null;
+const omHasRes = (x, s) => { const r = ((x.res || {})[s.cls] || {})[s.id]; return !!(r && !r.abs && exScore(x, r) !== null); };
+Acts['om-print'] = () => {
+  const x = exOf(UI.ex);
+  omP = { cls: T.classes.length === 1 ? [T.classes[0].id] : [], off: {}, two: false, spare: 2 };
+  // من اختُبر من قبل لا تُطبع له ورقة (يمكن إضافته بالضغط على اسمه)
+  for (const s of T.students) if (omHasRes(x, s)) omP.off[s.id] = 1;
+  openSheet(omPrintHTML(), omPrintHTML, 'gray');
+};
+const omPick = () => omP.cls.flatMap((c) => studentsIn(c)).filter((s) => !omP.off[s.id]);
+function omPrintHTML() {
+  const n = omPick().length + omP.spare;
+  return `<h3>${ic('print')} أوراق التضليل</h3>
+    <div class="sm-card"><p class="hint">الفصول</p><div class="chips">${T.classes.map((c) => `<button type="button" class="chip${omP.cls.includes(c.id) ? ' on' : ''}" data-act="om-cls" data-id="${c.id}">${esc(c.name)}</button>`).join('') || '<span class="hint">لا فصول بعد: ستُطبع أوراق بلا أسماء.</span>'}</div>
+      ${omP.cls.length ? `<p class="hint">ورقة لكل اسم أزرق؛ اضغط الاسم لتستثنيه أو تضيفه. من رُصدت درجته مستثنى.</p>${omP.cls.map((c) => `<div class="chips om-names">${studentsIn(c).map((s) => `<button type="button" class="chip${omP.off[s.id] ? '' : ' on'}" data-act="om-stu" data-id="${s.id}">${esc(s.name)}</button>`).join('')}</div>`).join('')}` : ''}
+      <p class="hint">ترتيب الأسئلة</p><div class="chips"><button type="button" class="chip${omP.two ? '' : ' on'}" data-act="om-two" data-v="">واحد للجميع</button><button type="button" class="chip${omP.two ? ' on' : ''}" data-act="om-two" data-v="1">نموذجان بالتناوب</button></div>
+      <p class="hint">أوراق احتياطية بلا اسم</p><div class="chips">${[0, 2, 5].map((k) => `<button type="button" class="chip${omP.spare === k ? ' on' : ''}" data-act="om-spare" data-n="${k}">${k}</button>`).join('')}</div>
+      <button type="button" class="blue-btn wide" data-act="om-go"${n ? '' : ' disabled'}>${ic('print')} اطبع الأوراق (${n})</button></div>`;
+}
+Acts['om-cls'] = (el) => { const c = el.dataset.id; omP.cls = omP.cls.includes(c) ? omP.cls.filter((z) => z !== c) : [...omP.cls, c]; refresh(); };
+Acts['om-stu'] = (el) => { const s = el.dataset.id; if (omP.off[s]) delete omP.off[s]; else omP.off[s] = 1; refresh(); };
+Acts['om-two'] = (el) => { omP.two = !!el.dataset.v; refresh(); };
+Acts['om-spare'] = (el) => { omP.spare = Number(el.dataset.n); refresh(); };
+Acts['om-go'] = async () => {
+  const x = exOf(UI.ex), list = [...omPick(), ...Array(omP.spare).fill(null)], two = omP.two;
+  // النافذة تُفتح أولاً (قبل الانتظار) حتى لا يمنعها المتصفح
+  const w = window.open('', '_blank');
+  if (!w) { toast('اسمح بفتح نافذة جديدة'); return; }
+  w.document.write('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title></title><style>@page{size:A4 portrait;margin:0}html,body{margin:0;padding:0;background:#fff}.pg{display:block;width:210mm;height:296.6mm;break-after:page;break-inside:avoid}.pg:last-child{break-after:auto}#wait{font:20px sans-serif;text-align:center;padding:40px}</style></head><body><p id="wait">جارٍ تجهيز الأوراق…</p></body></html>');
+  w.document.close();
+  w.document.title = x.title;
+  await omFonts(w);
+  // القياس داخل نافذة الطباعة نفسها: يوافق الخط الذي سيُطبع أياً كان
+  omCtx = w.document.createElement('canvas').getContext('2d');
+  const Ls = (two ? [false, true] : [false]).map((b) => { const L = omLayout(x, b); return { L, n: L.pages.length > 4 ? -1 : omSaveLay(x, L) }; });
+  if (Ls.some((l) => l.n < 0)) { w.close(); toast('الاختبار أطول من أربع صفحات'); return; }
+  save();
+  if (w.closed) return;
+  w.document.body.innerHTML = list.map((s, i) => { const { L, n } = Ls[i % Ls.length]; return L.pages.map((_, p) => omPageSVG(x, L, n, s, p)).join(''); }).join('');
+  closeSheet(); refresh();
+  setTimeout(() => { if (!w.closed) w.print(); }, 300);
+};
+
+// ---- قراءة الورقة من صورة ----
+// أغمق القنوات الثلاث: الحبر الأزرق والأحمر يظهران داكنين كالأسود
+function omGray(img) { const d = img.data, g = new Uint8Array(img.width * img.height); for (let i = 0, j = 0; i < g.length; i++, j += 4) { const a = d[j], b = d[j + 1], c = d[j + 2]; g[i] = a < b ? (a < c ? a : c) : b < c ? b : c; } return g; }
+// علامات الزوايا: إطار أسود في وسطه مربع أسود (نِسَبها ٧:٥:٣)
+function omFinders(g, W, H) {
+  const I = new Uint32Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) { let s = 0; for (let x = 0; x < W; x++) { s += g[y * W + x]; I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + s; } }
+  const R = Math.max(10, Math.round(Math.max(W, H) / 28)), lab = new Int32Array(W * H), par = [0];
+  const find = (a) => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
+  for (let y = 0; y < H; y++) {
+    const y0 = Math.max(0, y - R), y1 = Math.min(H, y + R + 1);
+    for (let x = 0; x < W; x++) {
+      const x0 = Math.max(0, x - R), x1 = Math.min(W, x + R + 1), p = y * W + x;
+      const m = (I[y1 * (W + 1) + x1] - I[y0 * (W + 1) + x1] - I[y1 * (W + 1) + x0] + I[y0 * (W + 1) + x0]) / ((y1 - y0) * (x1 - x0));
+      if (g[p] >= m * 0.8) continue;
+      const l = x ? lab[p - 1] : 0, u = y ? lab[p - W] : 0;
+      if (l && u) { const a = find(l), b = find(u); if (a !== b) par[Math.max(a, b)] = Math.min(a, b); lab[p] = Math.min(a, b); } else if (l || u) lab[p] = l || u; else { par.push(par.length); lab[p] = par.length - 1; }
+    }
+  }
+  const C = new Map();
+  for (let y = 0, p = 0; y < H; y++) for (let x = 0; x < W; x++, p++) {
+    if (!lab[p]) continue;
+    const k = find(lab[p]); let c = C.get(k);
+    if (!c) C.set(k, (c = { x0: x, x1: x, y0: y, y1: y, n: 0, sx: 0, sy: 0 }));
+    if (x < c.x0) c.x0 = x; if (x > c.x1) c.x1 = x; c.y1 = y; c.n++; c.sx += x; c.sy += y;
+  }
+  const L = [...C.values()].filter((c) => { c.w = c.x1 - c.x0 + 1; c.h = c.y1 - c.y0 + 1; return c.w >= 5 && c.h >= 5 && c.w / c.h < 1.8 && c.h / c.w < 1.8 && c.w < W / 5; });
+  const inner = L.filter((c) => c.n / (c.w * c.h) > 0.5), out = [];
+  for (const a of L) {
+    if (a.w < 11 || a.h < 11) continue;
+    const f = a.n / (a.w * a.h);
+    if (f < 0.25 || f > 0.72) continue;
+    const mx = (a.x0 + a.x1) / 2, my = (a.y0 + a.y1) / 2;
+    const c = inner.find((q) => q !== a && Math.abs((q.x0 + q.x1) / 2 - mx) < a.w * 0.13 && Math.abs((q.y0 + q.y1) / 2 - my) < a.h * 0.13 && q.w / a.w > 0.27 && q.w / a.w < 0.62 && q.h / a.h > 0.27 && q.h / a.h < 0.62);
+    if (c) out.push({ x: c.sx / c.n + 0.5, y: c.sy / c.n + 0.5, s: Math.sqrt(a.w * a.h) });
+  }
+  return out.sort((a, b) => b.s - a.s).slice(0, 9);
+}
+// تحويل المليمتر إلى نقطة في الصورة من أربع نقاط
+function omHomo(src, dst) {
+  const A = [];
+  src.forEach(([x, y], i) => { const [u, v] = dst[i]; A.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u], [0, 0, 0, x, y, 1, -v * x, -v * y, v]); });
+  for (let c = 0; c < 8; c++) {
+    let p = c; for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    if (Math.abs(A[p][c]) < 1e-9) return null;
+    [A[c], A[p]] = [A[p], A[c]];
+    for (let r = 0; r < 8; r++) if (r !== c) { const k = A[r][c] / A[c][c]; if (k) for (let j = c; j < 9; j++) A[r][j] -= k * A[c][j]; }
+  }
+  const h = A.map((r, i) => r[8] / r[i]);
+  return (x, y) => { const w = h[6] * x + h[7] * y + 1; return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w]; };
+}
+function omQuads(F) {
+  const out = [];
+  for (let a = 0; a < F.length; a++) for (let b = a + 1; b < F.length; b++) for (let c = b + 1; c < F.length; c++) for (let d = c + 1; d < F.length; d++) {
+    const q = [F[a], F[b], F[c], F[d]], s = q.map((p) => p.s);
+    if (Math.max(...s) > Math.min(...s) * 1.9) continue;
+    const mx = q.reduce((n, p) => n + p.x, 0) / 4, my = q.reduce((n, p) => n + p.y, 0) / 4;
+    q.sort((m, n) => Math.atan2(m.y - my, m.x - mx) - Math.atan2(n.y - my, n.x - mx));
+    let area = 0, cvx = true;
+    for (let i = 0; i < 4; i++) { const p = q[i], n = q[(i + 1) % 4], z = q[(i + 2) % 4]; area += p.x * n.y - n.x * p.y; if ((n.x - p.x) * (z.y - n.y) - (n.y - p.y) * (z.x - n.x) <= 0) cvx = false; }
+    if (cvx) out.push({ q, area });
+  }
+  return out.sort((m, n) => n.area - m.area).slice(0, 12).map((o) => o.q);
+}
+// يعيد { code, M, at } أو { err }: marks لا تظهر الزوايا، code لا يُقرأ الشريط
+function omLocate(img) {
+  const W = img.width, H = img.height, g = omGray(img), k = Math.max(1, Math.round(Math.max(W, H) / 1000));
+  let sg = g, sw = W, sh = H;
+  if (k > 1) {
+    sw = Math.floor(W / k); sh = Math.floor(H / k); sg = new Uint8Array(sw * sh);
+    for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) { let s = 0; for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) s += g[(y * k + j) * W + x * k + i]; sg[y * sw + x] = s / (k * k); }
+  }
+  const F = omFinders(sg, sw, sh).map((p) => ({ x: p.x * k, y: p.y * k, s: p.s * k }));
+  if (F.length < 4) return { err: 'marks', n: F.length };
+  const at = (x, y) => { x -= 0.5; y -= 0.5; const a = Math.floor(x), b = Math.floor(y); if (a < 0 || b < 0 || a >= W - 1 || b >= H - 1) return 255; const u = x - a, v = y - b, p = b * W + a; return (g[p] * (1 - u) + g[p + 1] * u) * (1 - v) + (g[p + W] * (1 - u) + g[p + W + 1] * u) * v; };
+  for (const q of omQuads(F)) for (let r = 0; r < 4; r++) {
+    const M = omHomo(OM.c, [0, 1, 2, 3].map((i) => { const p = q[(i + r) % 4]; return [p.x, p.y]; }));
+    if (!M) continue;
+    const val = [], ref = [];
+    for (let i = 0; i < OM.bits; i++) {
+      let s = 0; const cx = OM.cx + (i + 0.5) * OM.cw;
+      for (const dx of [-0.4, 0, 0.4]) for (const dy of [-1.2, 0, 1.2]) s += at(...M(cx + dx, OM.cy + dy));
+      val.push(s / 9);
+      ref.push((at(...M(cx, OM.cy - OM.ch / 2 - 1.3)) + at(...M(cx, OM.cy + OM.ch / 2 + 1.3))) / 2);
+    }
+    const rel = val.map((v, i) => v / Math.max(1, ref[i])), lo = Math.min(...rel), hi = Math.max(...rel);
+    if (hi - lo < 0.25) continue;
+    const code = omDecode(rel.map((v) => (v < (lo + hi) / 2 ? 1 : 0)));
+    if (code) return { code, M, at, W, H };
+  }
+  return { err: 'code' };
+}
+// لكل سؤال: { v: الإجابة أو OM_BLANK، sure } حسب امتلاء الدائرة مقارنة بالدوائر الفارغة في الورقة نفسها
+function omMarks(loc, lay, page) {
+  const { M, at } = loc, r = lay.r, rows = (lay.pg[page] || []), ring = Array.from({ length: 20 }, (_, i) => [Math.cos((i / 20) * 2 * Math.PI), Math.sin((i / 20) * 2 * Math.PI)]);
+  const disc = []; for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) if (a * a + b * b <= 17) disc.push([(a / 4) * 0.74 * r, (b / 4) * 0.74 * r]);
+  // انحناء الورقة: تُضبط كل الدوائر على محيطها المطبوع، ثم كل سؤال قرب ما حوله
+  const fitAt = (os, ox, oy) => { let on = 0, off = 0; for (const [, x, y] of os) for (const [c, s] of ring) { on += at(...M(x + ox + c * r, y + oy + s * r)); off += at(...M(x + ox + c * (r + 0.75), y + oy + s * (r + 0.75))); } return (off - on) / (os.length * ring.length); };
+  const search = (os, bx, by, R, st) => { let best = [-1e9, bx, by]; for (let a = -R; a <= R + 1e-6; a += st) for (let b = -R; b <= R + 1e-6; b += st) { const v = fitAt(os, bx + a, by + b) - (a * a + b * b) * 0.6; if (v > best[0]) best = [v, bx + a, by + b]; } return best; };
+  let near = {};
+  const res = rows.map(([qid, sig, os]) => {
+    const col = os[0][1] > 105 ? 1 : 0, p = near[col] || [0, 0];
+    const c = search(os, p[0], p[1], 1.5, 0.3), f = search(os, c[1], c[2], 0.2, 0.1);
+    near[col] = [f[1] * 0.8, f[2] * 0.8];
+    const d = os.map(([, x, y]) => {
+      const cx = x + f[1], cy = y + f[2], wh = [];
+      for (const [cc, ss] of ring) wh.push(at(...M(cx + cc * (r + 0.7), cy + ss * (r + 0.7))));
+      wh.sort((m, n) => n - m);
+      // نسبة ما غطّاه الحبر من داخل الدائرة، بمرجعين للبياض: ظلٌّ يقطع الدائرة يجعلهما يختلفان
+      const px = disc.map(([a, b]) => at(...M(cx + a, cy + b)));
+      return [wh[4], wh[12]].map((white) => px.reduce((n, v) => n + Math.min(1, Math.max(0, (white - v) / (white * 0.45))), 0) / px.length);
+    });
+    return { qid, sig, os, d, ox: f[1], oy: f[2], ring: f[0] };
+  });
+  // الدائرة الفارغة فيها حرف مطبوع: يُطرح ربيع الحرف نفسه في الورقة
+  const n = Math.max(...res.map((q) => q.d.length), 0);
+  const read = (z) => {
+    const base = [];
+    for (let k = 0; k < n; k++) { const v = res.filter((q) => q.d.length > k).map((q) => q.d[k][z]).sort((a, b) => a - b); base[k] = Math.min(0.3, v[Math.floor(v.length * 0.25)] ?? 0.15); }
+    return res.map((q) => {
+      const o = q.d.map((v, k) => [(v[z] - base[k]) / (1 - base[k]), k]).sort((a, b) => b[0] - a[0]), [a, b] = [o[0], o[1] || [0, 0]], two = b[0] >= Math.max(0.12, a[0] * 0.3);
+      return a[0] < 0.1 ? { v: OM_BLANK, sure: true } : { v: q.os[a[1]][0], sure: a[0] >= 0.24 && !two, why: two ? 'two' : 'faint' };
+    });
+  };
+  const hi = read(0), lo = read(1);
+  res.forEach((q, i) => { Object.assign(q, hi[i]); if (hi[i].v !== lo[i].v) { q.sure = false; q.why = q.why || 'faint'; } });
+  // وضوح الصورة: محيط الدوائر المطبوع يجب أن يظهر
+  const s = res.map((q) => q.ring).sort((a, b) => a - b);
+  return { res, sharp: s.length ? s[Math.floor(s.length * 0.2)] : 99 };
+}
+
+// ---- التصحيح بالكاميرا ----
+let om = null; // { stream, timer, busy, votes, last, items: [{ id, x, s, page, ... }] }
+Acts['om-open'] = (el) => {
+  const x = exOf(el.dataset.ex);
+  const man = x && x.yw && !x.ywOver ? T.students.filter((s) => exManual(s.id, x.yw)) : [];
+  if (man.length) {
+    const y = T.yw.find((z) => z.k === x.yw);
+    openSheet(`<h3>درجات رصدتَها بيدك</h3><div class="sm-card"><p>رصدتَ بيدك درجات في «${esc(y ? y.name : '')}» (عدد الطلاب: ${man.length}). إذا صُحّحت ورقة أحدهم فأيّ الدرجتين تبقى في أعمال السنة؟</p>
+      <button type="button" class="blue-btn wide" data-act="om-over" data-v="keep" data-ex="${x.id}">أبقِ ما رصدتُه بيدي</button>
+      <button type="button" class="ghost-btn wide" data-act="om-over" data-v="new" data-ex="${x.id}">ضع درجة الاختبار مكانها</button>
+      <p class="hint">درجة الاختبار تُحفظ في صفحة الاختبار في الحالين.</p></div>`);
+    return;
+  }
+  omStart(x ? x.id : '');
+};
+Acts['om-over'] = (el) => { exOf(el.dataset.ex).ywOver = el.dataset.v; save(); omStart(el.dataset.ex); };
+function omStart(ex) {
+  omEnd();
+  om = { ex, stream: null, timer: 0, busy: false, votes: null, last: '', gone: 0, items: [], n: 0 };
+  openSheet(`<h3>${ic('camera')} صحّح بالكاميرا</h3>
+    <div class="scan-view om-view" id="omView"><video id="omVid" playsinline muted autoplay></video><i class="om-fr"></i><p class="om-msg" id="omMsg">جارٍ فتح الكاميرا…</p></div>
+    <div class="om-ctl"><b id="omN">صُحّح 0</b><label class="ghost-btn sm file">${ic('image')} من الصور<input type="file" id="omFiles" accept="image/*" multiple hidden></label></div>
+    <div id="omOut"></div>`, null, 'wide gray scan-sheet');
+  omCam();
+}
+function omEnd() {
+  if (!om) return;
+  clearTimeout(om.timer);
+  if (om.stream) om.stream.getTracks().forEach((t) => t.stop());
+  const lost = om.items.filter((i) => !i.sid).length;
+  om = null;
+  if (lost) toast(`لم تُرصد ${lost} من الأوراق: لم تختر أصحابها`);
+}
+const omSay = (t, ok) => { const m = $('omMsg'); if (m) { m.textContent = t; m.className = `om-msg${ok ? ' ok' : ''}`; } };
+async function omCam() {
+  const me = om;
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('none');
+    const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false });
+    if (om !== me || !$('omVid')) { st.getTracks().forEach((t) => t.stop()); return; }
+    om.stream = st;
+    $('omVid').srcObject = st;
+    omSay('ضع الورقة كاملة داخل الإطار');
+    omTick();
+  } catch {
+    if (om !== me || !$('omView')) return;
+    $('omView').innerHTML = `<label class="scan-alt">${ic('camera')}<b>اضغط لتصوير ورقة</b><small>لم يُسمح للتطبيق بالكاميرا، فستُفتح كاميرا الجوال</small><input type="file" id="omFiles2" accept="image/*" capture="environment" hidden></label>`;
+  }
+}
+let omCv = null;
+function omGrab(src, w, h, max = 2000) {
+  const k = Math.min(1, max / Math.max(w, h));
+  omCv = omCv || document.createElement('canvas');
+  omCv.width = Math.round(w * k); omCv.height = Math.round(h * k);
+  const c = omCv.getContext('2d', { willReadFrequently: true });
+  c.drawImage(src, 0, 0, omCv.width, omCv.height);
+  return c.getImageData(0, 0, omCv.width, omCv.height);
+}
+function omTick() {
+  if (!om || !$('omVid')) return;
+  const v = $('omVid');
+  const a = document.activeElement;
+  // لا قراءة والمعلم يختار صاحب ورقة
+  if (v.videoWidth && !document.hidden && !(a && a.dataset && a.dataset.om)) { try { omFrame(omGrab(v, v.videoWidth, v.videoHeight)); } catch (e) { console.warn(e); } }
+  om.timer = setTimeout(omTick, 90);
+}
+// إطار من الكاميرا: تُقبل الورقة إذا اتفقت قراءتان، وما اختلف بين القراءات يُعرض على المعلم
+function omFrame(img) {
+  const loc = omLocate(img);
+  if (loc.err) {
+    if (++om.gone > 6) { om.last = ''; om.votes = null; omSay(loc.err === 'code' ? 'قرّب الجوال قليلاً' : 'ضع الورقة كاملة داخل الإطار'); }
+    return;
+  }
+  om.gone = 0;
+  const key = JSON.stringify(loc.code);
+  if (key === om.last) return;
+  const P = omPaper(loc);
+  if (P.err) { omSay(P.err); return; }
+  if (P.sharp < 14) { omSay('الصورة غير واضحة: ثبّت الجوال'); return; }
+  if (!om.votes || om.votes.key !== key) om.votes = { key, reads: [] };
+  om.votes.reads.push(P);
+  omSay('ثبّت الجوال…');
+  const R = om.votes.reads, sg = (p) => JSON.stringify(p.res.map((q) => [q.v, q.sure]));
+  const twin = R.slice(0, -1).some((p) => sg(p) === sg(P));
+  if (!twin && R.length < 6) return;
+  if (!twin) P.res.forEach((q, i) => { if (R.some((p) => p.res[i].v !== q.v)) { q.sure = false; q.why = q.why || 'faint'; } });
+  om.last = key; om.votes = null;
+  omAccept(P, loc, img);
+}
+function omPaper(loc) {
+  const x = exams().find((z) => omHash(z.id, 13) === loc.code.ex && z.lays && z.lays[loc.code.lay]);
+  if (!x) return { err: 'هذه الورقة من اختبار ليس في هذا الجهاز' };
+  const lay = x.lays[loc.code.lay], m = omMarks(loc, lay, loc.code.page);
+  return { x, lay, page: loc.code.page, s: loc.code.stu ? T.students.find((s) => omStuCode(s.id) === loc.code.stu) || null : null, ...m };
+}
+// صورة السؤال وحده من الورقة، ليراها المعلم عند الشك
+function omCrop(loc, img, q, r) {
+  const xs = q.os.map((o) => o[1] + q.ox), ys = q.os.map((o) => o[2] + q.oy);
+  const x1 = Math.max(...xs) > 105 ? 199 : 103, x0 = Math.max(9, Math.min(...xs) - 24), y0 = Math.min(...ys) - r - 6.5, y1 = Math.max(...ys) + r + 1.5, k = 7;
+  const c = document.createElement('canvas'); c.width = Math.round((x1 - x0) * k); c.height = Math.round((y1 - y0) * k);
+  const g = c.getContext('2d'), o = g.createImageData(c.width, c.height), W = img.width, H = img.height;
+  for (let y = 0, j = 0; y < c.height; y++) for (let x = 0; x < c.width; x++, j += 4) { const [u, v] = loc.M(x0 + x / k, y0 + y / k), a = Math.round(u - 0.5), b = Math.round(v - 0.5); if (a >= 0 && b >= 0 && a < W && b < H) { const p = (b * W + a) * 4; o.data[j] = img.data[p]; o.data[j + 1] = img.data[p + 1]; o.data[j + 2] = img.data[p + 2]; } o.data[j + 3] = 255; }
+  g.putImageData(o, 0, 0);
+  return c.toDataURL('image/jpeg', 0.8);
+}
+function omAccept(P, loc, img) {
+  const it = { id: uid(), ex: P.x.id, sid: P.s ? P.s.id : '', page: P.page, ans: {}, chk: [], lost: 0, prev: null };
+  for (const q of P.res) {
+    const Q = P.x.qs.find((z) => z.id === q.qid);
+    // سؤال تغيّر نصه أو اختياراته بعد الطباعة: لا يُصحَّح من هذه الورقة
+    if (!Q || omQSig(Q) !== q.sig) { it.lost++; continue; }
+    if (q.sure) it.ans[q.qid] = q.v;
+    else it.chk.push({ q: q.qid, os: q.os.map((o) => o[0]), img: omCrop(loc, img, q, P.lay.r), why: q.why });
+  }
+  // الورقة نفسها مرة أخرى: تحل محل قراءتها الأولى، وما حسمه المعلم فيها يبقى
+  const was = it.sid && om.items.find((i) => i.ex === it.ex && i.sid === it.sid && i.page === it.page);
+  if (was) { it.prev = was.prev; for (const c of it.chk) if (was.chk.some((z) => z.q === c.q) && c.q in was.ans) it.ans[c.q] = was.ans[c.q]; om.items = om.items.filter((i) => i !== was); }
+  om.items.unshift(it);
+  if (it.sid) omStore(it);
+  if (navigator.vibrate) navigator.vibrate(it.chk.length || !it.sid ? [40, 60, 40] : 60);
+  const v = $('omView'); if (v) { v.classList.remove('flash'); void v.offsetWidth; v.classList.add('flash'); }
+  omSay(it.sid ? (it.chk.length ? `${shortName(stuOf(it.sid))}: راجع ${it.chk.length} تحت` : `${shortName(stuOf(it.sid))} ✓  الورقة التالية`) : 'ورقة بلا اسم: اختر صاحبها تحت', true);
+  omList();
+}
+// رصد الورقة للطالب: الإجابات ثم أعمال السنة
+function omStore(it) {
+  const x = exOf(it.ex), s = stuOf(it.sid), R = exRes(x, s.cls), old = R[s.id];
+  if (!it.prev) {
+    const m = (T.marksYW[s.id] || {})[x.yw], manual = x.yw && exManual(s.id, x.yw);
+    it.prev = { r: old ? JSON.parse(JSON.stringify(old)) : null, m, keep: !!(x.ywKeep || {})[s.id] };
+    if (manual && x.ywOver !== 'new') { x.ywKeep = x.ywKeep || {}; x.ywKeep[s.id] = 1; }
+  }
+  const r = { ...(old || {}), a: { ...((old || {}).a || {}) }, at: Date.now() };
+  delete r.s; delete r.abs;
+  for (const c of it.chk) if (!(c.q in it.ans)) delete r.a[c.q];
+  Object.assign(r.a, it.ans);
+  R[s.id] = r;
+  exToYW(s.id); save();
+}
+function omItem(it) {
+  const x = exOf(it.ex), s = it.sid && stuOf(it.sid);
+  if (!x) return '';
+  const left = it.chk.filter((c) => !(c.q in it.ans)), v = s ? exScore(x, exRes(x, s.cls)[s.id]) : null;
+  const text = s && !left.length && x.qs.some((q) => exQScore(q, exRes(x, s.cls)[s.id] || {}) === null);
+  return `<div class="sm-card om-it${left.length || !s ? ' wait' : ''}"><div class="om-top"><b class="grow">${s ? esc(s.name) : 'ورقة بلا اسم'}</b>${s ? `<span class="pill-blue${left.length ? ' part' : ''}">${v === null ? '-' : fmtScore(v)} / ${fmtScore(exTotal(x))}</span>` : ''}<button type="button" class="x" data-act="om-undo" data-id="${it.id}" aria-label="ألغِ هذه الورقة">${ic('undo')}</button></div>
+    ${s ? '' : `<label>لمن هذه الورقة؟<select data-om="${it.id}"><option value="">اختر الطالب</option>${T.classes.map((c) => `<optgroup label="${esc(c.name)}">${studentsIn(c.id).map((z) => `<option value="${z.id}">${esc(z.name)}${omHasRes(x, z) ? ' (صُحّح)' : ''}</option>`).join('')}</optgroup>`).join('')}</select></label>`}
+    ${left.map((c) => { const q = x.qs.find((z) => z.id === c.q); return `<div class="om-chk"><p class="hint">${c.why === 'two' ? 'ظُلّلت أكثر من دائرة' : 'التظليل غير واضح'}: ماذا اختار؟</p><img src="${c.img}" alt=""><div class="chips">${c.os.map((o, k) => `<button type="button" class="chip" data-act="om-set" data-id="${it.id}" data-q="${c.q}" data-k="${k}">${q.type === 'tf' ? (o ? 'صح' : 'خطأ') : LETTERS[k]}</button>`).join('')}<button type="button" class="chip" data-act="om-set" data-id="${it.id}" data-q="${c.q}" data-k="-1">لا إجابة</button></div></div>`; }).join('')}
+    ${it.lost ? `<p class="hint red">${it.lost} من أسئلة هذه الورقة تغيّرت في التطبيق بعد طباعتها فلم تُصحَّح.</p>` : ''}
+    ${text ? '<p class="hint">بقي سؤال مقالي أو صفحة أخرى.</p>' : ''}</div>`;
+}
+function omList() {
+  if (!om || !$('omOut')) return;
+  $('omN').textContent = `صُحّح ${new Set(om.items.filter((i) => i.sid).map((i) => i.ex + i.sid)).size}`;
+  const wait = (i) => !i.sid || i.chk.some((c) => !(c.q in i.ans));
+  $('omOut').innerHTML = [...om.items.filter(wait), ...om.items.filter((i) => !wait(i))].map(omItem).join('');
+  render();
+}
+const omIt = (id) => om && om.items.find((i) => i.id === id);
+Acts['om-set'] = (el) => {
+  const it = omIt(el.dataset.id), c = it.chk.find((z) => z.q === el.dataset.q), k = Number(el.dataset.k);
+  it.ans[c.q] = k < 0 ? OM_BLANK : c.os[k];
+  if (it.sid) omStore(it);
+  omList();
+};
+Acts['om-undo'] = (el) => {
+  const it = omIt(el.dataset.id);
+  if (!armedIcon(el)) return;
+  if (it.sid) {
+    const x = exOf(it.ex), s = stuOf(it.sid), R = exRes(x, s.cls);
+    if (it.prev.r) R[s.id] = it.prev.r; else delete R[s.id];
+    if (!it.prev.keep && x.ywKeep) delete x.ywKeep[s.id];
+    if (x.yw) { T.marksYW[s.id] = T.marksYW[s.id] || {}; if (it.prev.m === undefined) delete T.marksYW[s.id][x.yw]; else T.marksYW[s.id][x.yw] = it.prev.m; }
+    save();
+  }
+  // ما قُرئ بعدها للطالب نفسه (صفحة أخرى) يُلغى معها
+  const at = om.items.indexOf(it);
+  om.items = om.items.filter((i, k) => i !== it && !(it.sid && k < at && i.ex === it.ex && i.sid === it.sid));
+  om.last = ''; omList(); toast('أُلغيت الورقة');
+};
+const armedIcon = (el) => { if (el.dataset.armed) return true; el.dataset.armed = '1'; el.classList.add('danger-on'); toast('اضغط مرة أخرى لإلغاء هذه الورقة'); setTimeout(() => { if (el.isConnected) { delete el.dataset.armed; el.classList.remove('danger-on'); } }, 4000); return false; };
+document.addEventListener('change', async (e) => {
+  if (!om) return;
+  if (e.target.dataset.om) { const it = omIt(e.target.dataset.om); if (it && e.target.value) { it.sid = e.target.value; omStore(it); omList(); } return; }
+  if (!['omFiles', 'omFiles2'].includes(e.target.id)) return;
+  const files = [...e.target.files]; let bad = 0;
+  for (const f of files) {
+    try {
+      const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }), img = omGrab(bmp, bmp.width, bmp.height, 2400), loc = omLocate(img), P = loc.err ? loc : omPaper(loc);
+      if (!om) return;
+      if (P.err || P.sharp < 14) bad++; else omAccept(P, loc, img);
+    } catch { bad++; }
+  }
+  if (bad) toast(files.length === 1 ? 'لم تُقرأ الورقة: صوّرها كاملة بزواياها الأربع' : `${bad} من الصور لم تُقرأ`);
+  e.target.value = '';
+});

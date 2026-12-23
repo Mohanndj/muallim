@@ -109,6 +109,8 @@ function scanPdf(pages) {
   put(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
   return new Blob(parts, { type: 'application/pdf' });
 }
+// نموذج الإجابة بترتيب الورقة المطبوعة، لكل نموذج على حدة
+const scanKey = (x) => [false, true].flatMap((b) => ['', `إجابات نموذج ${b ? 'ب' : 'أ'} (النموذج مكتوب أعلى الورقة):`, ...exModel(x, b).map(({ q, order }, i) => `س${i + 1}: ${q.q} | الإجابة: ${q.type === 'mc' ? `${LETTERS[order.indexOf(q.ans)]}) ${q.opts[q.ans]}` : q.type === 'tf' ? (q.ans ? 'صح' : 'خطأ') : q.ans || 'مقالي'} | الدرجة: ${fmtScore(q.mark)}`)]);
 // طلب التصحيح لـClaude: نموذج الإجابة من الاختبار إن فُتح منه
 function scanPrompt() {
   const x = scanEx();
@@ -116,7 +118,7 @@ function scanPrompt() {
   return [`مرفق ملف PDF فيه ${n} ${n > 2 && n < 11 ? 'صفحات' : 'صفحة'}: صور أوراق إجابات طلابي في اختبار${x ? ` «${x.title}»` : ''}.`,
     'صحّح كل ورقة، وأعطني جدولاً: اسم الطالب كما كتبه، ودرجة كل سؤال، والمجموع، وملاحظة قصيرة إن وُجدت.',
     'إن لم تستطع قراءة اسم أو إجابة فاذكر ذلك صراحة ولا تخمّن.',
-    ...(x ? ['', `الدرجة الكاملة: ${fmtScore(exTotal(x))}`, 'نموذج الإجابة:', exText(x)] : [])].join('\n');
+    ...(x ? ['', `الدرجة الكاملة: ${fmtScore(exTotal(x))}`, ...scanKey(x)] : [])].join('\n');
 }
 const scanName = () => `muallim-exam-${today()}.pdf`;
 Acts['scan-pdf'] = () => {

@@ -169,15 +169,25 @@ function exStats(x, cls) {
     avg: sc.length ? sc.reduce((a, b) => a + b, 0) / sc.length : 0, hi: sc.length ? Math.max(...sc) : 0, lo: sc.length ? Math.min(...sc) : 0, pass: sc.filter((v) => v >= tot / 2).length };
 }
 // أعمال السنة: درجة البند = متوسط نسب الطالب في الاختبارات المرتبطة به × درجته الكاملة (لأقرب نصف)
+function exYWMark(s, y) {
+  const p = exams().filter((x) => x.yw === y.k && x.qs.length).map((x) => { const v = exScore(x, ((x.res || {})[s.cls] || {})[s.id]); return v === null ? null : v / exTotal(x); }).filter((v) => v !== null);
+  return p.length ? Math.round((p.reduce((a, b) => a + b, 0) / p.length) * y.max * 2) / 2 : null;
+}
+// درجة رصدها المعلم بيده في البند (لا تساوي ما تحسبه الاختبارات)
+function exManual(sid, k) {
+  const s = stuOf(sid), y = T.yw.find((z) => z.k === k), m = (T.marksYW[sid] || {})[k];
+  return !!(s && y && typeof m === 'number' && m !== exYWMark(s, y));
+}
 function exToYW(sid) {
   const s = stuOf(sid);
   if (!s) return;
   for (const y of T.yw) {
-    const linked = exams().filter((x) => x.yw === y.k && x.qs.length);
-    const p = linked.map((x) => { const v = exScore(x, ((x.res || {})[s.cls] || {})[sid]); return v === null ? null : v / exTotal(x); }).filter((v) => v !== null);
-    if (!p.length) continue;
+    // اختار المعلم أن تبقى درجته التي رصدها بيده (x.ywKeep، من التصحيح بالكاميرا)
+    if (exams().some((x) => x.yw === y.k && x.ywKeep && x.ywKeep[sid])) continue;
+    const v = exYWMark(s, y);
+    if (v === null) continue;
     T.marksYW[sid] = T.marksYW[sid] || {};
-    T.marksYW[sid][y.k] = Math.round((p.reduce((a, b) => a + b, 0) / p.length) * y.max * 2) / 2;
+    T.marksYW[sid][y.k] = v;
   }
 }
 // نموذج ب: الأسئلة والاختيارات بترتيب آخر ثابت لكل اختبار
@@ -214,12 +224,12 @@ function exForm() {
   return `<h3>${exD.id ? 'عدّل الاختبار' : 'اختبار جديد'}</h3>
     ${exD.id ? '' : `<div class="sm-card"><h4 class="ex-step"><b>1</b> اطلب الأسئلة من Claude</h4>
       <label>الدرس أو الموضوع<input id="exTopic" data-input="ex-f" data-f="topic" value="${esc(exD.topic)}" placeholder="مثل: الطهارة وأقسام المياه"></label>
-      <p class="hint">عدد الأسئلة</p><div class="chips">${[5, 10, 15, 20].map((n) => `<button type="button" class="chip${exD.n === n ? ' on' : ''}" data-act="ex-n" data-n="${n}">${n}</button>`).join('')}</div>
+      <p class="hint">عدد الأسئلة</p><div class="chips">${[10, 20, 30, 50].map((n) => `<button type="button" class="chip${exD.n === n ? ' on' : ''}" data-act="ex-n" data-n="${n}">${n}</button>`).join('')}</div>
       <p class="hint">أنواعها</p><div class="chips">${[['mc', 'اختيار من متعدد'], ['tf', 'صح وخطأ'], ['text', 'مقالي']].map(([k, n]) => `<button type="button" class="chip${exD.types.includes(k) ? ' on' : ''}" data-act="ex-type" data-k="${k}">${n}</button>`).join('')}</div>
       <button type="button" class="blue-btn wide" data-act="ex-ask">${ic('paper-plane')} انسخ الطلب وافتح Claude</button>
       <p class="hint">يُنسخ الطلب ويُفتح Claude. إن لم يُكتب الطلب هناك فالصقه، ثم انسخ الأسئلة التي يكتبها وارجع.</p></div>`}
     <div class="sm-card"><h4 class="ex-step"><b>${exD.id ? '' : '2'}</b> ${exD.id ? 'الأسئلة' : 'الصق الأسئلة هنا (أو اكتبها)'}</h4>
-      <div class="row2 tight"><button type="button" class="ghost-btn sm" data-act="ex-paste">${ic('clipboard')} الصق</button><button type="button" class="ghost-btn sm" data-act="ex-ex">${exD.ex ? 'أخفِ المثال' : 'كيف أكتبها؟'}</button></div>
+      <div class="row2 tight"><button type="button" class="ghost-btn sm" data-act="ex-paste">${ic('clipboard')} الصق</button><label class="ghost-btn sm file">${ic('file-lines')} من ملف<input type="file" id="exFile" accept=".txt,text/plain" hidden></label><button type="button" class="ghost-btn sm" data-act="ex-ex">${exD.ex ? 'أخفِ المثال' : 'كيف أكتبها؟'}</button></div>
       ${exD.ex ? `<pre class="ex-pre">${esc(EX_EXAMPLE)}</pre>` : ''}
       <textarea id="exText" data-input="ex-text" rows="8" dir="rtl" placeholder="س1: ...&#10;أ) ...&#10;ب) ...&#10;الإجابة: أ">${esc(exD.text)}</textarea></div>
     <div id="exPrev">${exTail()}</div>`;
@@ -265,6 +275,11 @@ Acts['ex-ask'] = async () => {
 Acts['ex-paste'] = async () => {
   try { const t = await navigator.clipboard.readText(); if (!t.trim()) { toast('لا يوجد نص منسوخ'); return; } exD.text = t; refresh(); } catch { toast('اضغط مطولاً في الخانة ثم «لصق»'); $('exText').focus(); }
 };
+document.addEventListener('change', async (e) => {
+  if (e.target.id !== 'exFile' || !exD || !e.target.files[0]) return;
+  exD.text = (await e.target.files[0].text()).replace(/^\uFEFF/, '');
+  refresh();
+});
 Acts['ex-save'] = () => {
   const P = exParse(exD.text);
   if (!P.qs.length || P.qs.some((q) => q.bad)) return;
@@ -290,11 +305,15 @@ function viewExam(x) {
       <div class="round-btns"><button type="button" class="round" data-act="ex-more" data-id="${x.id}" aria-label="خيارات">${ic('more')}</button></div></header>
     <section class="ex-hero"><div><b>${x.qs.length}</b><small>أسئلة</small></div><div><b>${fmtScore(exTotal(x))}</b><small>الدرجة</small></div><div><b>${esc(x.yw ? (T.yw.find((y) => y.k === x.yw) || {}).name || '-' : '-')}</b><small>في أعمال السنة</small></div></section>
     ${x.lesson ? `<p class="hint ex-lesson">${ic('book-open')} ${esc(x.lesson)}</p>` : ''}
+    <div class="card om-card"><h3>${ic('pencil')} اختبار التضليل</h3>
+      <button type="button" class="om-step" data-act="om-print"><i>1</i><span><b>اطبع ورقة لكل طالب</b><small>باسمه وفصله، والأسئلة ودوائرها في الورقة نفسها</small></span>${ic('print')}</button>
+      <button type="button" class="om-step" data-act="om-open" data-ex="${x.id}"${x.lays ? '' : ' disabled'}><i>2</i><span><b>صحّح بالكاميرا</b><small>${x.lays ? 'مرّر الأوراق أمام الجوال، فتُصحَّح وتُرصد وحدها' : 'بعد طباعة الأوراق'}</small></span>${ic('camera')}</button></div>
+    <details class="ex-old"><summary>طباعة عادية بلا تضليل، وإرسال الأوراق إلى Claude</summary>
     <div class="card"><h3>${ic('print')} الطباعة</h3><div class="ex-print">
       <button type="button" class="ghost-btn" data-act="ex-print" data-m="a">نموذج أ</button><button type="button" class="ghost-btn" data-act="ex-print" data-m="b">نموذج ب</button><button type="button" class="ghost-btn" data-act="ex-print" data-m="key">نموذج الإجابة</button></div>
       <p class="hint">نموذج ب: الأسئلة نفسها بترتيب آخر حتى لا ينقل الطالب من جاره.</p></div>
-    <button type="button" class="scan-bar" data-act="scan-open" data-ex="${x.id}"><i>${ic('camera')}</i><span><b>صوّر أوراق الطلاب</b><small>تُجمع في ملف PDF ترسله إلى Claude ليصححها</small></span>${ic('next', 'chev')}</button>
-    <div class="card"><h3>${ic('check')} التصحيح ورصد الدرجات</h3>${T.classes.length ? T.classes.map((c) => { const st = exStats(x, c.id); return `<button type="button" class="ex-cls" data-act="go" data-h="#exams/${x.id}/${c.id}"><span class="grow"><b>${esc(c.name)}</b>
+    <button type="button" class="scan-bar" data-act="scan-open" data-ex="${x.id}"><i>${ic('camera')}</i><span><b>صوّر أوراق الطلاب</b><small>تُجمع في ملف PDF ترسله إلى Claude ليصححها</small></span>${ic('next', 'chev')}</button></details>
+    <div class="card"><h3>${ic('check')} الدرجات</h3>${T.classes.length ? T.classes.map((c) => { const st = exStats(x, c.id); return `<button type="button" class="ex-cls" data-act="go" data-h="#exams/${x.id}/${c.id}"><span class="grow"><b>${esc(c.name)}</b>
       <small>${st.done || st.sc.length ? `صُحّح ${st.done} من ${st.n}${st.sc.length ? ` | المتوسط ${fmtScore(Math.round(st.avg * 10) / 10)} من ${fmtScore(st.tot)}` : ''}` : 'لم يُصحَّح بعد'}</small></span><span class="blue-btn sm">صحّح</span></button>`; }).join('') : '<p class="hint">أضف فصلاً أولاً.</p>'}</div>`;
 }
 let exMoreId = '';
@@ -336,6 +355,7 @@ function viewExGrade(x, cls) {
   return `<header class="cls-h"><button type="button" class="round" data-act="go" data-h="#exams/${x.id}" aria-label="رجوع">${ic('back')}</button><h1>${esc(clsOf(cls).name)}</h1>
       <div class="round-btns"><button type="button" class="round" data-act="scan-open" data-ex="${x.id}" data-cls="${cls}" aria-label="صوّر أوراق الفصل" title="صوّر أوراق الفصل">${ic('camera')}</button><button type="button" class="round" data-act="ex-res-print" aria-label="اطبع النتائج">${ic('print')}</button></div></header>
     <p class="hint ex-lesson">${ic('file-pen')} ${esc(x.title)} | الدرجة ${fmtScore(tot)}</p>
+    ${x.lays ? `<button type="button" class="scan-bar" data-act="om-open" data-ex="${x.id}"><i>${ic('camera')}</i><span><b>صحّح بالكاميرا</b><small>أوراق التضليل: تُصحَّح وتُرصد وحدها</small></span>${ic('next', 'chev')}</button>` : ''}
     ${st.sc.length ? `<section class="ex-hero"><div><b>${fmtScore(Math.round(st.avg * 10) / 10)}</b><small>المتوسط</small></div><div><b>${fmtScore(st.hi)}</b><small>الأعلى</small></div><div><b>${fmtScore(st.lo)}</b><small>الأدنى</small></div><div><b>${st.pass} من ${st.sc.length}</b><small>نجحوا</small></div></section>
       ${hard.length ? `<div class="card"><h3>${ic('circle-exclamation')} أصعب الأسئلة عليهم</h3>${hard.map((h) => `<div class="li"><span class="grow">${esc(h.q.q)}</span><b class="${h.ok / h.n < 0.5 ? 'red' : ''}">${Math.round((h.ok / h.n) * 100)}%</b></div>`).join('')}<p class="hint">نسبة من أجاب إجابة صحيحة.</p></div>` : ''}
       <button type="button" class="wa-bar" data-act="ex-notify">${ic('send')} أرسل الدرجات لأولياء الأمور</button>` : ''}
