@@ -717,3 +717,26 @@ p.center { text-align: center; }
 .scan-done > b { display: flex; align-items: center; gap: 6px; color: #23874a; }
 /* الإصدار ٢٩: كل ملاحظات الطالب لولي الأمر */
 .an-pre { white-space: pre-wrap; font: inherit; font-size: .9rem; line-height: 1.7; margin: 0; max-height: 50vh; overflow-y: auto; }
+/* الإصدار ٣١: ورقة التضليل والتصحيح بالكاميرا */
+.om-step { width: 100%; display: flex; align-items: center; gap: 12px; border: 0; background: var(--blue-soft); border-radius: 18px; padding: 12px 14px; margin-top: 8px; text-align: start; color: var(--ink); }
+.om-step:disabled { opacity: .5; }
+.om-step > i { width: 32px; height: 32px; border-radius: 50%; background: var(--blue); color: #fff; display: grid; place-items: center; flex: none; font-style: normal; font-weight: 700; }
+.om-step span { flex: 1; display: flex; flex-direction: column; }
+.om-step small { color: var(--ink2); font-size: .82rem; }
+.om-step > .ic { width: 22px; height: 22px; color: var(--blue); }
+.ex-old { margin-bottom: 12px; }
+.ex-old summary { color: var(--muted); font-size: .88rem; padding: 6px 8px 12px; cursor: pointer; }
+.om-names { max-height: 34vh; overflow-y: auto; }
+.om-names .chip:not(.on) { opacity: .55; text-decoration: line-through; }
+.om-view { max-height: 46vh; }
+.om-fr { position: absolute; inset: 4%; border: 2px dashed rgba(255, 255, 255, .55); border-radius: 10px; pointer-events: none; }
+.om-msg { position: absolute; bottom: 10px; inset-inline: 10px; margin: 0; background: rgba(0, 0, 0, .65); color: #fff; border-radius: 12px; padding: 7px 12px; text-align: center; font-weight: 600; font-size: .95rem; }
+.om-msg.ok { background: #23874a; }
+.om-ctl { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.om-ctl b { color: var(--blue); font-size: 1.05rem; }
+.om-it.wait { outline: 2px solid #f2a03c; }
+.om-top { display: flex; align-items: center; gap: 8px; }
+.om-chk { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+.om-chk img { display: block; width: 100%; border-radius: 10px; border: 1px solid var(--line); margin-bottom: 6px; }
+.om-chk .chips { margin: 0; }
+.om-chk .chip { border: 1px solid var(--line); }
