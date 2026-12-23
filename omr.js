@@ -67,7 +67,7 @@ function omBlock(o, i, colW, s, showMark) {
   let y = lh * lines.length;
   if (tf) {
     const cell = tw / 2;
-    [[true, 'صح', 'ص'], [false, 'خطأ', 'خ']].forEach(([v, n, c], k) => { const x = colW - tw + 3 + cell * k; bub.push({ v, x: x + r, y: lh * 0.52, c }); txt.push({ x: x + r * 2 + 0.9, y: lh * 0.72, t: n, s: fs }); });
+    [[true, 'صح', 'ص'], [false, 'خطأ', 'خ']].forEach(([v, n, c], k) => { const x = colW - tw + 3 + cell * k; bub.push({ v, x: x + r, y: lh * 0.52, c, w: omWidth(n, fs, false), h: 0 }); txt.push({ x: x + r * 2 + 0.9, y: lh * 0.72, t: n, s: fs }); });
     return { h: Math.max(y, 2 * r + 1.4) + 1.2 * s, txt, bub };
   }
   if (q.type === 'mc') {
@@ -82,8 +82,8 @@ function omBlock(o, i, colW, s, showMark) {
       const row = order.slice(a, a + per), nw = need.slice(a, a + per), eq = nw.every((v) => v <= colW / per), slack = (colW - nw.reduce((n, v) => n + v, 0)) / row.length;
       let x = 0, rows = 1;
       row.forEach((j, k) => {
-        bub.push({ v: j, x: x + r, y: y + rowH / 2, c: LETTERS[a + k] });
         const ls = omWrap(q.opts[j], fs, false, per === 1 ? colW - r * 2 - 0.9 : 1e9);
+        bub.push({ v: j, x: x + r, y: y + rowH / 2, c: LETTERS[a + k], w: Math.max(...ls.map((l) => omWidth(l, fs, false))), h: (ls.length - 1) * lh });
         ls.forEach((l, z) => txt.push({ x: x + r * 2 + 0.9, y: y + rowH / 2 + fs * 0.24 + z * lh, t: l, s: fs }));
         rows = Math.max(rows, ls.length);
         x += eq ? colW / per : nw[k] + slack;
@@ -202,7 +202,7 @@ function omPageSVG(x, L, n, s, page, no = 0) {
     ${code.map((b, i) => (b ? `<rect x="${omN((OM.cx + i * OM.cw) * 10)}" y="${(OM.cy - OM.ch / 2) * 10}" width="${OM.cw * 10 + 0.4}" height="${OM.ch * 10}"/>` : '')).join('')}
     <rect x="120" y="190" width="1860" height="95" rx="14" fill="none" stroke="#000" stroke-width="3"/>
     ${t(195, 25.3, nm, fitT(nm, 5, 72), 1)}${t(98, 25.3, tl, fitT(tl, 4.6, 56), 1, 'middle')}${t(15, 25.3, cn, fitT(cn, 4.6, 48), 1, 'end')}
-    ${t(105, 33.6, `ظلّل دائرة الإجابة الصحيحة كاملةً بقلم أزرق أو أسود. | الدرجة: ........ / ${omAr(fmtScore(tot))}${no ? ` | ورقة رقم ${omAr(no)}` : ''}${P > 1 ? ` | صفحة ${omAr(page + 1)} من ${omAr(P)}` : ''}`, 4, 0, 'middle')}
+    ${t(105, 33.6, `ظلّل دائرة الإجابة الصحيحة، أو ارسم دائرة حول الجواب. | الدرجة: ........ / ${omAr(fmtScore(tot))}${no ? ` | ورقة رقم ${omAr(no)}` : ''}${P > 1 ? ` | صفحة ${omAr(page + 1)} من ${omAr(P)}` : ''}`, 4, 0, 'middle')}
     ${L.cols === 2 && L.pages[page].some((B) => B.c === 1) ? '<line x1="1050" y1="365" x2="1050" y2="2790" stroke="#000" stroke-width="2"/>' : ''}
     ${L.pages[page].map((B) => B.txt.map((k) => t(B.x - k.x, B.y + k.y, k.t, k.s, k.b)).join('')
       + B.bub.map((k) => `<circle cx="${omN((B.x - k.x) * 10)}" cy="${omN((B.y + k.y) * 10)}" r="${r * 10}" fill="none" stroke="#000" stroke-width="2.6"/><text x="${omN((B.x - k.x) * 10)}" y="${omN((B.y + k.y + r * 0.42) * 10)}" font-size="${omN(r * 13)}" fill="#777" text-anchor="middle">${k.c}</text>`).join('')
@@ -474,10 +474,84 @@ function omMarks(loc, lay, page) {
     });
   };
   const hi = read(0), lo = read(1);
-  res.forEach((q, i) => { Object.assign(q, hi[i]); if (hi[i].v !== lo[i].v) { q.sure = false; q.why = q.why || 'faint'; } });
+  res.forEach((q, i) => { Object.assign(q, hi[i]); if (hi[i].v !== lo[i].v || !lo[i].sure) { q.sure = false; q.why = q.why || 'faint'; } });
   // وضوح الصورة: محيط الدوائر المطبوع يجب أن يظهر
   const s = res.map((q) => q.ring).sort((a, b) => a - b);
   return { res, sharp: s.length ? s[Math.floor(s.length * 0.2)] : 99 };
+}
+
+// ---- دائرة يرسمها الطالب حول الجواب ----
+// يُعاد رسم ما طُبع في الورقة من تخطيطها ويُستبعد، فما بقي من الخطوط الرفيعة كتبه الطالب؛ والجواب ما أحاط به خطه من جهاته
+const OM_K = 4, omPlans = new WeakMap(); // نقاط القراءة في المليمتر
+function omPlan(x, lay) {
+  if (omPlans.has(lay)) return omPlans.get(lay);
+  let plan = null;
+  const qs = lay.pg.flat().map(([id, , os]) => { const q = x.qs.find((z) => z.id === id); return q && { q, order: q.type === 'mc' ? os.map((o) => o[0]) : [] }; });
+  if (omCtx && qs.length && qs.every((o) => o && (o.q.type !== 'mc' || o.order.every((j) => o.q.opts[j] !== undefined)))) {
+    const L = omLayout(qs);
+    // لا يُعتمد إلا إذا طابق مواضع الورقة المطبوعة
+    const same = L.pages.length === lay.pg.length && L.pages.every((pg, i) => pg.length === lay.pg[i].length && pg.every((B, j) => { const os = lay.pg[i][j][2]; return os.length === B.bub.length && B.bub.every((u, k) => Math.abs(B.x - u.x - os[k][1]) < 0.12 && Math.abs(B.y + u.y - os[k][2]) < 0.12); }));
+    if (same) plan = { pages: L.pages, colW: L.cols === 2 ? 89.5 : 186, masks: [] };
+  }
+  omPlans.set(lay, plan);
+  return plan;
+}
+function omMask(plan, page, r) {
+  if (plan.masks[page]) return plan.masks[page];
+  const c = document.createElement('canvas'); c.width = OM.W * OM_K; c.height = OM.H * OM_K;
+  const g = c.getContext('2d', { willReadFrequently: true }), pad = 0.8;
+  g.setTransform(OM_K, 0, 0, OM_K, 0, 0); g.direction = 'rtl'; g.textAlign = 'start'; g.lineJoin = 'round';
+  for (const B of plan.pages[page]) {
+    for (const k of B.txt) { g.font = `${k.b ? 700 : 400} ${k.s}px ${OM_FONT}`; g.lineWidth = pad; g.fillText(k.t, B.x - k.x, B.y + k.y); g.strokeText(k.t, B.x - k.x, B.y + k.y); }
+    for (const u of B.bub) { g.lineWidth = 0.26 + pad; g.beginPath(); g.arc(B.x - u.x, B.y + u.y, r, 0, 2 * Math.PI); g.stroke(); }
+  }
+  if (plan.colW < 100) g.fillRect(105 - 0.6, 36, 1.2, 244);
+  const d = g.getImageData(0, 0, c.width, c.height).data, m = new Uint8Array(c.width * c.height);
+  for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] > 90 ? 1 : 0;
+  return (plan.masks[page] = m);
+}
+// أكبر قيمة أو أصغرها حول كل نقطة، صفاً ثم عموداً
+function omSpread(a, w, h, R, f) {
+  const t = new Float32Array(a.length), o = new Float32Array(a.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = a[y * w + x]; for (let k = Math.max(0, x - R); k <= Math.min(w - 1, x + R); k++) v = f(v, a[y * w + k]); t[y * w + x] = v; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = t[y * w + x]; for (let k = Math.max(0, y - R); k <= Math.min(h - 1, y + R); k++) v = f(v, t[k * w + x]); o[y * w + x] = v; }
+  return o;
+}
+// نسبة الجهات التي يحيط فيها خط الطالب بكل اختيار، من صفر إلى واحد
+function omLoops(loc, plan, page, r, q, B) {
+  const m = omMask(plan, page, r), mw = OM.W * OM_K, X0 = Math.round((B.x - plan.colW - 1.5) * OM_K), X1 = Math.round((B.x + 3.5) * OM_K), Y0 = Math.round((B.y - 1.5) * OM_K), Y1 = Math.round((B.y + B.h + 2.5) * OM_K), w = X1 - X0, h = Y1 - Y0;
+  const a = new Float32Array(w * h);
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) a[i] = loc.at(...loc.M((X0 + x + 0.5) / OM_K + q.ox, (Y0 + y + 0.5) / OM_K + q.oy));
+  const bg = omSpread(omSpread(a, w, h, 3, Math.max), w, h, 3, Math.min);
+  // ١ خط الطالب، ٢ مطبوع لا يُعرف ما فوقه
+  const s = (x, y) => { const i = Math.floor(x * OM_K) - X0, j = Math.floor(y * OM_K) - Y0; if (i < 0 || j < 0 || i >= w || j >= h) return 0; if (m[(j + Y0) * mw + i + X0]) return 2; return a[j * w + i] < bg[j * w + i] * 0.82 ? 1 : 0; };
+  return B.bub.map((u) => {
+    const cx = B.x - u.x, cy = B.y + u.y, e = cx - r - 0.9 - u.w, yy = cy + u.h / 2, hh = r + u.h / 2;
+    let best = 0;
+    for (const [x0, x1] of [[cx - r, cx + r], [e, cx + r], [e, cx - r - 0.9]]) {
+      const mx = (x0 + x1) / 2, ha = (x1 - x0) / 2;
+      let hit = 0, miss = 0;
+      for (let k = 0; k < 36; k++) {
+        const c = Math.cos((k / 36) * 2 * Math.PI), n = Math.sin((k / 36) * 2 * Math.PI);
+        let on = false, hid = 0, all = 0;
+        for (let t = 0; t <= 1; t += 0.07) { const v = s(mx + c * (ha * 0.85 + t * (ha * 0.15 + 3.2)), yy + n * (hh * 0.8 + t * (hh * 0.2 + 2))); all++; if (v === 1) { on = true; break; } if (v === 2) hid++; }
+        if (on) hit++; else if (hid < all * 0.4) miss++;
+      }
+      if (hit >= 12) best = Math.max(best, hit / (hit + miss));
+    }
+    return best;
+  });
+}
+function omCircled(loc, x, lay, page, res) {
+  const plan = omPlan(x, lay);
+  if (!plan) return;
+  res.forEach((q, i) => {
+    const c = omLoops(loc, plan, page, lay.r, q, plan.pages[page][i]), o = c.map((v, k) => [v, k]).sort((a, b) => b[0] - a[0]), [a, b] = [o[0], o[1] || [0, 0]], v = q.os[a[1]][0];
+    q.loop = c;
+    if (a[0] < 0.4) return;
+    const sure = a[0] >= 0.7 && b[0] < 0.5, blank = q.v === OM_BLANK;
+    if (blank || (q.why === 'faint' && !q.sure)) { q.v = v; q.sure = sure; q.why = b[0] >= 0.7 ? 'two' : 'faint'; } else if (o.some(([l, k]) => l >= 0.6 && q.os[k][0] !== q.v)) { q.sure = false; q.why = 'two'; }
+  });
 }
 
 // ---- التصحيح بالكاميرا ----
@@ -496,14 +570,17 @@ Acts['om-open'] = (el) => {
   omStart(x ? x.id : '');
 };
 Acts['om-over'] = (el) => { exOf(el.dataset.ex).ywOver = el.dataset.v; save(); omStart(el.dataset.ex); };
-function omStart(ex) {
+async function omStart(ex) {
   omEnd();
   om = { ex, stream: null, timer: 0, busy: false, votes: null, last: '', gone: 0, items: [], n: 0 };
   openSheet(`<h3>${ic('camera')} صحّح بالكاميرا</h3>
     <div class="scan-view om-view" id="omView"><video id="omVid" playsinline muted autoplay></video><i class="om-fr"></i><p class="om-msg" id="omMsg">جارٍ فتح الكاميرا…</p></div>
     <div class="om-ctl"><b id="omN">صُحّح 0</b><label class="ghost-btn sm file">${ic('image')} من الصور<input type="file" id="omFiles" accept="image/*" multiple hidden></label></div>
     <div id="omOut"></div>`, null, 'wide gray scan-sheet');
-  omCam();
+  const me = om;
+  await omFonts(window);
+  omCtx = document.createElement('canvas').getContext('2d'); omWs.clear();
+  if (om === me) omCam();
 }
 function omEnd() {
   if (!om) return;
@@ -573,6 +650,7 @@ function omPaper(loc) {
   const x = exams().find((z) => omHash(z.id, 13) === loc.code.ex && z.lays && z.lays[loc.code.lay]);
   if (!x) return { err: 'هذه الورقة من اختبار ليس في هذا الجهاز' };
   const lay = x.lays[loc.code.lay], m = omMarks(loc, lay, loc.code.page);
+  omCircled(loc, x, lay, loc.code.page, m.res);
   return { x, lay, page: loc.code.page, s: loc.code.stu ? T.students.find((s) => omStuCode(s.id) === loc.code.stu) || null : null, ...m };
 }
 // صورة السؤال وحده من الورقة، ليراها المعلم عند الشك
@@ -628,7 +706,7 @@ function omItem(it) {
   const text = s && !left.length && exQsOf(x, exRes(x, s.cls)[s.id]).some((q) => exQScore(q, exRes(x, s.cls)[s.id] || {}) === null);
   return `<div class="sm-card om-it${left.length || !s ? ' wait' : ''}"><div class="om-top"><b class="grow">${s ? esc(s.name) : 'ورقة بلا اسم'}</b>${s ? `<span class="pill-blue${left.length ? ' part' : ''}">${v === null ? '-' : fmtScore(v)} / ${fmtScore(exTotal(x))}</span>` : ''}<button type="button" class="x" data-act="om-undo" data-id="${it.id}" aria-label="ألغِ هذه الورقة">${ic('undo')}</button></div>
     ${s ? '' : `<label>لمن هذه الورقة؟<select data-om="${it.id}"><option value="">اختر الطالب</option>${T.classes.map((c) => `<optgroup label="${esc(c.name)}">${studentsIn(c.id).map((z) => `<option value="${z.id}">${esc(z.name)}${omHasRes(x, z) ? ' (صُحّح)' : ''}</option>`).join('')}</optgroup>`).join('')}</select></label>`}
-    ${left.map((c) => { const q = x.qs.find((z) => z.id === c.q); return `<div class="om-chk"><p class="hint">${c.why === 'two' ? 'ظُلّلت أكثر من دائرة' : 'التظليل غير واضح'}: ماذا اختار؟</p><img src="${c.img}" alt=""><div class="chips">${c.os.map((o, k) => `<button type="button" class="chip" data-act="om-set" data-id="${it.id}" data-q="${c.q}" data-k="${k}">${q.type === 'tf' ? (o ? 'صح' : 'خطأ') : LETTERS[k]}</button>`).join('')}<button type="button" class="chip" data-act="om-set" data-id="${it.id}" data-q="${c.q}" data-k="-1">لا إجابة</button></div></div>`; }).join('')}
+    ${left.map((c) => { const q = x.qs.find((z) => z.id === c.q); return `<div class="om-chk"><p class="hint">${c.why === 'two' ? 'اختار أكثر من جواب' : 'الإجابة غير واضحة'}: ماذا اختار؟</p><img src="${c.img}" alt=""><div class="chips">${c.os.map((o, k) => `<button type="button" class="chip" data-act="om-set" data-id="${it.id}" data-q="${c.q}" data-k="${k}">${q.type === 'tf' ? (o ? 'صح' : 'خطأ') : LETTERS[k]}</button>`).join('')}<button type="button" class="chip" data-act="om-set" data-id="${it.id}" data-q="${c.q}" data-k="-1">لا إجابة</button></div></div>`; }).join('')}
     ${it.lost ? `<p class="hint red">${it.lost} من أسئلة هذه الورقة تغيّرت في التطبيق بعد طباعتها فلم تُصحَّح.</p>` : ''}
     ${text ? '<p class="hint">بقي سؤال مقالي أو صفحة أخرى.</p>' : ''}</div>`;
 }
