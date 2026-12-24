@@ -369,7 +369,7 @@ document.addEventListener('change', async (e) => {
   if (e.target.id !== 'bkIn' || !e.target.files[0]) return;
   try { const j = JSON.parse(await e.target.files[0].text()); if (j.app !== 'muallim' || !j.data) throw new Error('x'); T = normalize(j.data); save(); for (const [id, v] of Object.entries(j.media || {})) await Media.put(id, v).catch(() => {}); render(); toast('استُرجعت النسخة'); } catch { toast('هذا الملف ليس نسخة من «مساعد المعلم»'); }
 });
-Acts.wipe = (el) => { if (!armed(el)) return; localStorage.removeItem(KEY); Media.clear(); load(); go('#home'); toast('مُسحت البيانات'); };
+Acts.wipe = (el) => { if (!armed(el)) return; localStorage.removeItem(KEY); Media.clear(); ppKeys.clear(); load(); go('#home'); toast('مُسحت البيانات'); };
 
 // ---- قراءة الأسماء من إكسل أو من نص ----
 const H_NAME = /اسم\s*الطالب|^الاسم|^اسم$|الاسم\s*الرباعي|الاسم\s*الكامل|^name/i;

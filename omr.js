@@ -829,6 +829,7 @@ function omAccept(P, loc, img) {
   const was = it.sid && om.items.find((i) => i.ex === it.ex && i.sid === it.sid && i.page === it.page);
   if (was) { it.prev = was.prev; for (const c of it.chk) if (was.chk.some((z) => z.q === c.q) && c.q in was.ans) it.ans[c.q] = was.ans[c.q]; om.items = om.items.filter((i) => i !== was); }
   om.items.unshift(it);
+  ppTake(it, img, P.res);
   if (it.sid) omStore(it);
   om.since = 0; om.tries = 0;
   if (navigator.vibrate) navigator.vibrate(it.chk.length || !it.sid ? [40, 60, 40] : 60);
@@ -852,6 +853,7 @@ function omStore(it) {
   Object.assign(r.a, it.ans);
   R[s.id] = r;
   exToYW(s.id); save();
+  ppPut(it);
 }
 function omItem(it) {
   const x = exOf(it.ex), s = it.sid && stuOf(it.sid);
@@ -882,6 +884,7 @@ Acts['om-undo'] = (el) => {
   const it = omIt(el.dataset.id);
   if (!armedIcon(el)) return;
   if (it.sid) {
+    ppDel([ppKey(it)]);
     const x = exOf(it.ex), s = stuOf(it.sid), R = exRes(x, s.cls);
     if (it.prev.r) R[s.id] = it.prev.r; else delete R[s.id];
     if (!it.prev.keep && x.ywKeep) delete x.ywKeep[s.id];
