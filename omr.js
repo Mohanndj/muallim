@@ -417,7 +417,8 @@ function omQuads(F) {
   return out.sort((m, n) => n.area - m.area).slice(0, 40).map((o) => o.q);
 }
 // يعيد { code, M, at } أو { err }: marks لا تظهر الزوايا، code لا يُقرأ الشريط
-const omSag = (sag, x) => { const t = (x - 12) / 186; return sag * 4 * t * (1 - t); };
+const omSag = ([mid, wave], x) => { const t = (x - 12) / 186; return mid * 4 * t * (1 - t) + wave * Math.sin(2 * Math.PI * t); };
+const OM_SAGS = [0, -1.5, 1.5, -3, 3].flatMap((w) => [0, -1.2, 1.2, -2.4, 2.4, -3.6, 3.6, -4.8, 4.8].map((m) => [m, w]));
 function omLocate(img) {
   const W = img.width, H = img.height, g = omGray(img), k = Math.max(1, Math.round(Math.max(W, H) / 1000));
   let sg = g, sw = W, sh = H;
@@ -425,14 +426,14 @@ function omLocate(img) {
     sw = Math.floor(W / k); sh = Math.floor(H / k); sg = new Uint8Array(sw * sh);
     for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) { let s = 0; for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) s += g[(y * k + j) * W + x * k + i]; sg[y * sw + x] = s / (k * k); }
   }
-  const F = omFinders(sg, sw, sh).map((p) => ({ x: p.x * k, y: p.y * k, s: p.s * k }));
+  const F = omFinders(sg, sw, sh).map((p) => ({ x: p.x * k, y: p.y * k, s: p.s * k, soft: p.soft }));
   if (F.length < 4) return { err: 'marks', n: F.length };
   const at = (x, y) => { x -= 0.5; y -= 0.5; const a = Math.floor(x), b = Math.floor(y); if (a < 0 || b < 0 || a >= W - 1 || b >= H - 1) return 255; const u = x - a, v = y - b, p = b * W + a; return (g[p] * (1 - u) + g[p + 1] * u) * (1 - v) + (g[p + W] * (1 - u) + g[p + W + 1] * u) * v; };
   for (const q of omQuads(F)) for (let r = 0; r < 4; r++) {
     const M = omHomo(OM.c, [0, 1, 2, 3].map((i) => { const p = q[(i + r) % 4]; return [p.x, p.y]; }));
     if (!M) continue;
     // الورقة المنحنية يعلو وسطها أو ينزل بين الزاويتين
-    for (const sag of [0, -1.2, 1.2, -2.4, 2.4, -3.6, 3.6, -4.8, 4.8]) {
+    for (const sag of q.some((p) => p.soft) ? OM_SAGS.slice(0, 9) : OM_SAGS) {
       const val = [], ref = [];
       for (let i = 0; i < OM.bits; i++) {
         let s = 0; const cx = OM.cx + (i + 0.5) * OM.cw, cy = OM.cy + omSag(sag, cx);
@@ -481,7 +482,7 @@ function omMarks(loc, lay, page) {
     for (let k = 0; k < n; k++) { const v = res.filter((q) => q.d.length > k).map((q) => q.d[k][z]).sort((a, b) => a - b); base[k] = Math.min(0.3, v[Math.floor(v.length * 0.25)] ?? 0.15); }
     return res.map((q) => {
       const o = q.d.map((v, k) => [(v[z] - base[k]) / (1 - base[k]), k]).sort((a, b) => b[0] - a[0]), [a, b] = [o[0], o[1] || [0, 0]], two = b[0] >= Math.max(0.12, a[0] * 0.3);
-      return a[0] < 0.1 ? { v: OM_BLANK, sure: true } : { v: q.os[a[1]][0], sure: a[0] >= 0.24 && !two, why: two ? 'two' : 'faint' };
+      return a[0] < 0.1 ? { v: OM_BLANK, sure: true, fill: 0 } : { fill: two ? 0 : a[0], v: q.os[a[1]][0], sure: a[0] >= 0.24 && !two, why: two ? 'two' : 'faint' };
     });
   };
   const hi = read(0), lo = read(1);
@@ -565,9 +566,9 @@ function omCircled(loc, x, lay, page, res) {
     const c = omLoops(loc, plan, page, lay.r, q, plan.pages[page][i]), o = c.map((v, k) => [v, k]).sort((a, b) => b[0] - a[0]), [a, b] = [o[0], o[1] || [0, 0]], v = q.os[a[1]][0];
     q.loop = c;
     // فيه خط لا يُعرف معناه: لا يُحسب بلا إجابة
-    if (a[0] < 0.4) { if (q.v === OM_BLANK && a[0] > 0.12) { q.sure = false; q.why = 'faint'; } return; }
-    const sure = a[0] >= 0.7 && b[0] < 0.5, blank = q.v === OM_BLANK;
-    if (blank || (q.why === 'faint' && !q.sure)) { q.v = v; q.sure = sure; q.why = b[0] >= 0.7 ? 'two' : 'faint'; } else if (o.some(([l, k]) => l >= 0.6 && q.os[k][0] !== q.v)) { q.sure = false; q.why = 'two'; }
+    if (a[0] < 0.4) { if (q.v === OM_BLANK && a[0] > 0.15) { q.sure = false; q.why = 'faint'; } return; }
+    const sure = a[0] >= 0.7 && b[0] < 0.5, blank = q.v === OM_BLANK, full = q.fill >= 0.6;
+    if (blank || (q.why === 'faint' && !q.sure && (q.fill < 0.24 || q.v === v))) { q.v = v; q.sure = sure; q.why = b[0] >= 0.7 ? 'two' : 'faint'; } else if (o.some(([l, k]) => l >= (full ? 0.8 : 0.6) && q.os[k][0] !== q.v)) { q.sure = false; q.why = 'two'; }
   });
 }
 
