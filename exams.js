@@ -332,6 +332,7 @@ function viewExam(x) {
     <div class="card om-card"><h3>${ic('pencil')} اختبار التضليل</h3>
       <button type="button" class="om-step" data-act="om-print"><i>1</i><span><b>اطبع ورقة لكل طالب</b><small>${x.bank ? 'أسئلة كل طالب مختلفة، والأوراق نفسها في كل فصل' : 'باسمه وفصله، والأسئلة ودوائرها في الورقة نفسها'}</small></span>${ic('print')}</button>
       <button type="button" class="om-step" data-act="om-open" data-ex="${x.id}"${x.lays ? '' : ' disabled'}><i>2</i><span><b>صحّح بالكاميرا</b><small>${x.lays ? 'مرّر الأوراق أمام الجوال، فتُصحَّح وتُرصد وحدها' : 'بعد طباعة الأوراق'}</small></span>${ic('camera')}</button>
+      ${ppStep(x)}
       ${x.bank ? `<button type="button" class="ghost-btn wide om-keys" data-act="om-keys">${ic('print')} اطبع مفاتيح إجابات الأوراق</button>` : ''}</div>
     ${x.bank ? '' : `<details class="ex-old"><summary>طباعة عادية بلا تضليل، وإرسال الأوراق إلى Claude</summary>
     <div class="card"><h3>${ic('print')} الطباعة</h3><div class="ex-print">
@@ -350,6 +351,7 @@ Acts['ex-more'] = (el) => {
 Acts['ex-copy'] = async () => { try { await navigator.clipboard.writeText(exText(exOf(exMoreId))); toast('نُسخت الأسئلة'); } catch { toast('تعذّر النسخ'); } };
 Acts['ex-del'] = (el) => {
   if (!armed(el)) return;
+  ppDel(ppOf(exMoreId));
   T.exams = exams().filter((x) => x.id !== exMoreId);
   save(); closeSheet(); go('#exams', true); toast('حُذف الاختبار، ودرجات أعمال السنة كما هي');
 };
