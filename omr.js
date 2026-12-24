@@ -385,6 +385,13 @@ function omFinders(g, W, H) {
     const c = inner.find((q) => q !== a && Math.abs((q.x0 + q.x1) / 2 - mx) < a.w * 0.13 && Math.abs((q.y0 + q.y1) / 2 - my) < a.h * 0.13 && q.w / a.w > 0.27 && q.w / a.w < 0.62 && q.h / a.h > 0.27 && q.h / a.h < 0.62);
     if (c) out.push({ x: c.sx / c.n + 0.5, y: c.sy / c.n + 0.5, s: Math.sqrt(a.w * a.h) });
   }
+  // علامة قصّت حافةُ الصورة طرفها: يبقى مربعها الداخلي ومعه جزء من إطارها
+  for (const c of inner) {
+    if (c.w < 5 || out.some((o) => Math.abs(o.x - c.sx / c.n) < o.s / 2 && Math.abs(o.y - c.sy / c.n) < o.s / 2)) continue;
+    const s = Math.sqrt(c.w * c.h) * 7 / 3, x = (c.x0 + c.x1) / 2, y = (c.y0 + c.y1) / 2;
+    if (Math.min(x, W - x, y, H - y) > s * 0.65) continue;
+    if ([...C.values()].some((a) => a !== c && a.x0 <= x && a.x1 >= x && a.y0 <= y && a.y1 >= y && Math.max(a.x1 - a.x0, a.y1 - a.y0) > s * 0.75 && Math.max(a.x1 - a.x0, a.y1 - a.y0) < s * 1.3)) out.push({ x: c.sx / c.n + 0.5, y: c.sy / c.n + 0.5, s });
+  }
   // صورة غير محكمة التركيز: يلتحم الإطار بالمربع الذي فيه فتصير العلامة مربعاً مصمتاً. وما ليس علامة يستبعده شريط الورقة
   const solid = L.filter((a) => a.w >= 11 && a.h >= 11 && a.w / a.h < 1.5 && a.h / a.w < 1.5 && a.n / (a.w * a.h) > 0.6 && !out.some((o) => Math.abs(o.x - (a.x0 + a.x1) / 2) < o.s && Math.abs(o.y - (a.y0 + a.y1) / 2) < o.s))
     .map((a) => ({ x: a.sx / a.n + 0.5, y: a.sy / a.n + 0.5, s: Math.sqrt(a.w * a.h), soft: 1 })).sort((a, b) => b.s - a.s).slice(0, 8);
@@ -403,22 +410,86 @@ function omHomo(src, dst) {
   const h = A.map((r, i) => r[8] / r[i]);
   return (x, y) => { const w = h[6] * x + h[7] * y + 1; return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w]; };
 }
-function omQuads(F) {
+// الورقة تُعرف من علامتي أعلاها وشريطها وحدهما: الورق الحقيقي ينحني، وتظهر معه زوايا أوراق أخرى، وتُقصّ علامتا الأسفل أحياناً
+function omPairs(F) {
   const out = [];
-  for (let a = 0; a < F.length; a++) for (let b = a + 1; b < F.length; b++) for (let c = b + 1; c < F.length; c++) for (let d = c + 1; d < F.length; d++) {
-    const q = [F[a], F[b], F[c], F[d]], s = q.map((p) => p.s);
-    if (Math.max(...s) > Math.min(...s) * 1.9) continue;
-    const mx = q.reduce((n, p) => n + p.x, 0) / 4, my = q.reduce((n, p) => n + p.y, 0) / 4;
-    q.sort((m, n) => Math.atan2(m.y - my, m.x - mx) - Math.atan2(n.y - my, n.x - mx));
-    let area = 0, cvx = true;
-    for (let i = 0; i < 4; i++) { const p = q[i], n = q[(i + 1) % 4], z = q[(i + 2) % 4]; area += p.x * n.y - n.x * p.y; if ((n.x - p.x) * (z.y - n.y) - (n.y - p.y) * (z.x - n.x) <= 0) cvx = false; }
-    if (cvx) out.push({ q, area });
+  for (const a of F) for (const b of F) {
+    if (a === b) continue;
+    const d = Math.hypot(b.x - a.x, b.y - a.y), w = (a.s + b.s) / 2, k = d / w / (186 / OM.F);
+    if (k > 0.7 && k < 1.35 && Math.max(a.s, b.s) < Math.min(a.s, b.s) * 1.7) out.push({ a, b, d });
   }
-  return out.sort((m, n) => n.area - m.area).slice(0, 40).map((o) => o.q);
+  return out.sort((m, n) => n.d - m.d).slice(0, 40);
 }
-// يعيد { code, M, at } أو { err }: marks لا تظهر الزوايا، code لا يُقرأ الشريط
-const omSag = ([mid, wave], x) => { const t = (x - 12) / 186; return mid * 4 * t * (1 - t) + wave * Math.sin(2 * Math.PI * t); };
-const OM_SAGS = [0, -1.5, 1.5, -3, 3].flatMap((w) => [0, -1.2, 1.2, -2.4, 2.4, -3.6, 3.6, -4.8, 4.8].map((m) => [m, w]));
+// من علامتين (أعلى اليسار ثم أعلى اليمين): مليمتر ← نقطة، بلا منظور
+const omSim = ({ a, b }) => { const ux = (b.x - a.x) / 186, uy = (b.y - a.y) / 186; return (x, y) => [a.x + (x - 12) * ux - (y - 12) * uy, a.y + (x - 12) * uy + (y - 12) * ux]; };
+const omBend = (c, x) => { const t = (x - 12) / 93 - 1; return c[0] + t * (c[1] + t * (c[2] + t * c[3])); };
+// أقل المربعات لمنحنى من الدرجة الثالثة مع استبعاد الشاذ
+function omCurve(P) {
+  let Q = P, c = null;
+  for (let it = 0; it < 6; it++) {
+    if (Q.length < 12) return null;
+    const A = Array.from({ length: 4 }, () => Array(5).fill(0));
+    for (const [x, y] of Q) { const t = (x - 12) / 93 - 1, v = [1, t, t * t, t * t * t, y]; for (let i = 0; i < 4; i++) for (let j = 0; j < 5; j++) A[i][j] += v[i] * v[j]; }
+    for (let i = 0; i < 4; i++) A[i][i] += 1e-3;
+    for (let i = 0; i < 4; i++) for (let r = 0; r < 4; r++) if (r !== i) { const k = A[r][i] / A[i][i]; for (let j = i; j < 5; j++) A[r][j] -= k * A[i][j]; }
+    c = A.map((r, i) => r[4] / r[i]);
+    const e = Q.map(([x, y]) => Math.abs(omBend(c, x) - y)), lim = Math.max(0.5, [...e].sort((m, n) => m - n)[e.length >> 1] * 3);
+    const R = Q.filter((_, i) => e[i] <= lim);
+    if (R.length === Q.length) break;
+    Q = R;
+  }
+  return Q.length >= P.length * 0.5 ? c : null;
+}
+// يتبع الشريط على انحنائه: { code, x: إزاحة أفقية، y: إزاحة رأسية } أو null
+function omStrip(at, S) {
+  const P = [];
+  for (let x = 34; x <= 176; x += 1) {
+    const v = []; for (let y = 2; y <= 22; y += 0.4) v.push(at(...S(x, y)));
+    const hi = [...v].sort((m, n) => n - m)[5], cut = hi * 0.62;
+    let run = -1, best = null;
+    for (let i = 0; i <= v.length; i++) {
+      if (i < v.length && v[i] < cut) { if (run < 0) run = i; continue; }
+      if (run >= 0) { const L = (i - run) * 0.4, mid = 2 + ((run + i - 1) / 2) * 0.4; if (L >= 3.2 && L <= 7.2 && (!best || Math.abs(mid - 12) < Math.abs(best - 12))) best = mid; run = -1; }
+    }
+    if (best) P.push([x, best]);
+  }
+  const c = P.length > 20 && omCurve(P);
+  if (!c) return null;
+  // الشريط خطاً مستقيماً: ظلمته كل ربع مليمتر
+  const line = [];
+  for (let x = 24; x <= 186; x += 0.25) {
+    const y = omBend(c, x);
+    let d = 0; for (const e of [-1.2, 0, 1.2]) d += at(...S(x, y + e));
+    const w = Math.max(at(...S(x, y - 4)), at(...S(x, y + 4)), 1);
+    line.push(Math.min(1, Math.max(0, 1.25 - (d / 3 / w) * 1.25)));
+  }
+  const L = (x) => { const i = (x - 24) / 0.25, a = Math.floor(i); return a < 0 || a >= line.length - 1 ? 0 : line[a] + (line[a + 1] - line[a]) * (i - a); };
+  // التمدد الأفقي من الميل والانحناء: يُختار ما تنتظم به الخانات كلها
+  const T = [];
+  for (let a = -9; a <= 9; a += 0.3) for (let b = -3; b <= 3; b += 0.3) for (const z of [0, -0.8, 0.8]) {
+    let q = 0; const bits = [];
+    for (let i = 0; i < OM.bits; i++) {
+      const x = OM.cx + (i + 0.5) * OM.cw, t = (x - 12) / 186, p = x + a * 4 * t * (1 - t) + b * Math.sin(2 * Math.PI * t) + z;
+      let m = 0; for (const e of [-0.8, -0.4, 0, 0.4, 0.8]) m += L(p + e);
+      m /= 5; bits.push(m > 0.5 ? 1 : 0); q += Math.abs(m - 0.5);
+    }
+    T.push({ q: q / OM.bits, bits, a, b, z });
+  }
+  T.sort((m, n) => n.q - m.q);
+  if (T[0].q < 0.3) return null;
+  for (const k of T) {
+    if (k.q < T[0].q - 0.02) break;
+    const code = omDecode(k.bits);
+    if (code) return { code, x: (x) => { const t = (x - 12) / 186; return k.a * 4 * t * (1 - t) + k.b * Math.sin(2 * Math.PI * t) + k.z; }, y: (x) => omBend(c, x) - 12 };
+  }
+  return null;
+}
+// العلامتان السفليتان إن ظهرتا في موضعهما المتوقع
+function omBottom(F, { a, b }, S, w) {
+  const near = ([x, y]) => F.filter((f) => f !== a && f !== b && f.s > w * 0.6 && f.s < w * 1.5).map((f) => [Math.hypot(f.x - x, f.y - y), f]).filter((o) => o[0] < w * 4.5).sort((m, n) => m[0] - n[0]).map((o) => o[1])[0];
+  return [near(S(198, 285)), near(S(12, 285))];
+}
+// يعيد { code, M, at, dx, dy } أو { err }: marks لا تظهر العلامات، code لا يُقرأ الشريط. و dx و dy إزاحة أعلى الورقة عن موضعها بالمليمتر
 function omLocate(img) {
   const W = img.width, H = img.height, g = omGray(img), k = Math.max(1, Math.round(Math.max(W, H) / 1000));
   let sg = g, sw = W, sh = H;
@@ -427,44 +498,67 @@ function omLocate(img) {
     for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) { let s = 0; for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) s += g[(y * k + j) * W + x * k + i]; sg[y * sw + x] = s / (k * k); }
   }
   const F = omFinders(sg, sw, sh).map((p) => ({ x: p.x * k, y: p.y * k, s: p.s * k, soft: p.soft }));
-  if (F.length < 4) return { err: 'marks', n: F.length };
+  if (F.length < 2) return { err: 'marks', n: F.length };
   const at = (x, y) => { x -= 0.5; y -= 0.5; const a = Math.floor(x), b = Math.floor(y); if (a < 0 || b < 0 || a >= W - 1 || b >= H - 1) return 255; const u = x - a, v = y - b, p = b * W + a; return (g[p] * (1 - u) + g[p + 1] * u) * (1 - v) + (g[p + W] * (1 - u) + g[p + W + 1] * u) * v; };
-  for (const q of omQuads(F)) for (let r = 0; r < 4; r++) {
-    const M = omHomo(OM.c, [0, 1, 2, 3].map((i) => { const p = q[(i + r) % 4]; return [p.x, p.y]; }));
-    if (!M) continue;
-    // الورقة المنحنية يعلو وسطها أو ينزل بين الزاويتين
-    for (const sag of q.some((p) => p.soft) ? OM_SAGS.slice(0, 9) : OM_SAGS) {
-      const val = [], ref = [];
-      for (let i = 0; i < OM.bits; i++) {
-        let s = 0; const cx = OM.cx + (i + 0.5) * OM.cw, cy = OM.cy + omSag(sag, cx);
-        for (const dx of [-0.4, 0, 0.4]) for (const dy of [-1.2, 0, 1.2]) s += at(...M(cx + dx, cy + dy));
-        val.push(s / 9);
-        ref.push((at(...M(cx, cy - OM.ch / 2 - 1.3)) + at(...M(cx, cy + OM.ch / 2 + 1.3))) / 2);
-      }
-      const rel = val.map((v, i) => v / Math.max(1, ref[i])), lo = Math.min(...rel), hi = Math.max(...rel);
-      if (hi - lo < 0.25) continue;
-      const code = omDecode(rel.map((v) => (v < (lo + hi) / 2 ? 1 : 0)));
-      if (code) return { code, M, at, W, H, sag };
+  for (const q of omPairs(F)) {
+    const S = omSim(q), t = omStrip(at, S);
+    if (!t) continue;
+    const w = (q.a.s + q.b.s) / 2, tl = [q.a.x, q.a.y], tr = [q.b.x, q.b.y], [br, bl] = omBottom(F, q, S, w).map((p) => p && [p.x, p.y]), views = [];
+    // علامة سفلية واحدة: الأخرى على موازاتها
+    const left = (p) => [tl[0] + p[0] - tr[0], tl[1] + p[1] - tr[1]], right = (p) => [tr[0] + p[0] - tl[0], tr[1] + p[1] - tl[1]];
+    for (const [c, d] of [br && bl && [br, bl], br && [br, left(br)], bl && [right(bl), bl], [S(198, 285), S(12, 285)]].filter(Boolean)) {
+      const pt = [tl, tr, c, d], M = omHomo(OM.c, pt), N = M && omHomo(pt, OM.c);
+      if (!N) continue;
+      const off = (x) => N(...S(x + t.x(x), 12 + t.y(x)));
+      views.push({ M, dx: (x) => off(x)[0] - x, dy: (x) => off(x)[1] - 12 });
     }
+    if (views.length) return { code: t.code, at, W, H, views, ...views[0] };
   }
   return { err: 'code' };
 }
 // لكل سؤال: { v: الإجابة أو OM_BLANK، sure } حسب امتلاء الدائرة مقارنة بالدوائر الفارغة في الورقة نفسها
 function omMarks(loc, lay, page) {
+  let best = null;
+  for (const v of loc.views) {
+    const m = omRead({ ...loc, ...v }, lay, page);
+    if (!best || m.sharp > best.m.sharp) best = { m, v };
+    // العلامات السفلية قد تكون لورقة أخرى: يُجرَّب غيرها إن لم تنتظم الدوائر كلها
+    if (m.sharp > m.mid * 0.6) break;
+  }
+  Object.assign(loc, best.v);
+  return best.m;
+}
+function omRead(loc, lay, page) {
   const { M, at } = loc, r = lay.r, rows = (lay.pg[page] || []), ring = Array.from({ length: 20 }, (_, i) => [Math.cos((i / 20) * 2 * Math.PI), Math.sin((i / 20) * 2 * Math.PI)]);
   const disc = []; for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) if (a * a + b * b <= 17) disc.push([(a / 4) * 0.74 * r, (b / 4) * 0.74 * r]);
   // انحناء الورقة: تُضبط كل الدوائر على محيطها المطبوع، ثم كل سؤال قرب ما حوله
-  const fitAt = (os, ox, oy, sl = 0, xc = 0) => { let on = 0, off = 0; for (const [, x, y0] of os) for (const [c, s] of ring) { const y = y0 + sl * (x - xc); on += at(...M(x + ox + c * r, y + oy + s * r)); off += at(...M(x + ox + c * (r + 0.75), y + oy + s * (r + 0.75))); } return (off - on) / (os.length * ring.length); };
-  const search = (os, bx, by, R, st, sl, xc) => { let best = [-1e9, bx, by]; for (let a = -R; a <= R + 1e-6; a += st) for (let b = -R; b <= R + 1e-6; b += st) { const v = fitAt(os, bx + a, by + b, sl, xc) - (a * a + b * b) * 0.6; if (v > best[0]) best = [v, bx + a, by + b]; } return best; };
+  // N = [ox, oy, ميل السطر، تمدده]: إزاحة السؤال عن موضعه في الورقة المستوية
+  const fitAt = (os, ox, oy, sl, sw, xc) => { let on = 0, off = 0; for (const [, x0, y0] of os) for (const [c, s] of ring) { const x = x0 + ox + sw * (x0 - xc), y = y0 + oy + sl * (x0 - xc); on += at(...M(x + c * r, y + s * r)); off += at(...M(x + c * (r + 0.75), y + s * (r + 0.75))); } return (off - on) / (os.length * ring.length); };
+  const search = (os, bx, by, R, st, sl = 0, sw = 0, xc = 0, pen = 0.6) => { let best = [-1e9, bx, by]; for (let a = -R; a <= R + 1e-6; a += st) for (let b = -R; b <= R + 1e-6; b += st) { const v = fitAt(os, bx + a, by + b, sl, sw, xc) - (a * a + b * b) * pen; if (v > best[0]) best = [v, bx + a, by + b]; } return best; };
   let near = {};
-  const res = rows.map(([qid, sig, os]) => {
-    const col = os[0][1] > 105 ? 1 : 0, xc = os.reduce((n, o) => n + o[1], 0) / os.length, p = near[col] || [0, omSag(loc.sag, xc), (omSag(loc.sag, xc + 5) - omSag(loc.sag, xc - 5)) / 10];
-    let sl = p[2];
-    const c = search(os, p[0], p[1], 1.5, 0.3, sl, xc), f = search(os, c[1], c[2], 0.2, 0.1, sl, xc);
-    // ميل السطر في الورقة المنحنية: يُقاس من ضبط كل دائرة وحدها
-    const own = os.map((o) => search([o], f[1], f[2] + sl * (o[1] - xc), 0.6, 0.2)), sx = os.reduce((n, o) => n + (o[1] - xc) ** 2, 0);
-    if (sx > 100) sl += Math.max(-0.02, Math.min(0.02, os.reduce((n, o, k) => n + (o[1] - xc) * (own[k][2] - f[2] - sl * (o[1] - xc)), 0) / sx));
-    near[col] = [f[1] * 0.9, f[2] * 0.9, sl * 0.95];
+  const seen = [], lim = (v, m) => Math.max(-m, Math.min(m, v));
+  const track = ([qid, sig, os]) => {
+    const col = os[0][1] > 105 ? 1 : 0, xc = os.reduce((n, o) => n + o[1], 0) / os.length, yq = os[0][2], first = !near[col];
+    const p = near[col] || { y: yq, xc, v: [loc.dx(xc), loc.dy(xc), (loc.dy(xc + 20) - loc.dy(xc - 20)) / 40, (loc.dx(xc + 20) - loc.dx(xc - 20)) / 40], g: [0, 0] }, dy = yq - p.y;
+    // المتوقع مما قبله ومن اتجاه تغيّره
+    let sl = p.v[2], sw = p.v[3];
+    const ex = p.v[0] + p.g[0] * dy + sw * (xc - p.xc), ey = p.v[1] + p.g[1] * dy + sl * (xc - p.xc);
+    let c = search(os, ex, ey, first ? 3 : 1.5, 0.3, sl, sw, xc, first ? 0.3 : 0.6);
+    // ضاع الأثر: يُبحث أبعد
+    if (seen.length && c[0] < [...seen].sort((m, n) => m - n)[seen.length >> 1] * 0.5) c = search(os, ex, ey, 3, 0.3, sl, sw, xc, 0.3);
+    const f = search(os, c[1], c[2], 0.2, 0.1, sl, sw, xc);
+    // ميل السطر وتمدده: يُقاسان من ضبط كل دائرة وحدها
+    const own = os.map((o) => search([o], f[1] + sw * (o[1] - xc), f[2] + sl * (o[1] - xc), 0.8, 0.2)), sx = os.reduce((n, o) => n + (o[1] - xc) ** 2, 0);
+    const fit = Math.min(...own.map((o) => o[0])), usual = seen.length ? [...seen].sort((m, n) => m - n)[seen.length >> 1] : fit;
+    seen.push(fit);
+    if (fit > usual * 0.4) {
+      if (sx > 100) {
+        const m1 = own.reduce((n, o) => n + o[1], 0) / own.length, m2 = own.reduce((n, o) => n + o[2], 0) / own.length, k = first ? 0.05 : 0.02;
+        sw += lim(os.reduce((n, o, i) => n + (o[1] - xc) * (own[i][1] - m1), 0) / sx - sw, k); sl += lim(os.reduce((n, o, i) => n + (o[1] - xc) * (own[i][2] - m2), 0) / sx - sl, k);
+      }
+      const g = first || Math.abs(dy) < 4 ? p.g : [0, 1].map((i) => lim(p.g[i] * 0.6 + 0.4 * ((f[i + 1] - (i ? p.v[1] + sl * (xc - p.xc) : p.v[0] + sw * (xc - p.xc))) / dy), 0.12));
+      near[col] = { y: yq, xc, v: [f[1], f[2], sl, sw], g };
+    }
     const d = os.map(([, x, y], k) => {
       const cx = x + own[k][1], cy = y + own[k][2], wh = [];
       for (const [cc, ss] of ring) wh.push(at(...M(cx + cc * (r + 0.7), cy + ss * (r + 0.7))));
@@ -473,8 +567,11 @@ function omMarks(loc, lay, page) {
       const px = disc.map(([a, b]) => at(...M(cx + a, cy + b)));
       return [wh[4], wh[12]].map((white) => px.reduce((n, v) => n + Math.min(1, Math.max(0, (white - v) / (white * 0.45))), 0) / px.length);
     });
-    return { qid, sig, os, d, ox: f[1], oy: f[2], sl, xc, ring: Math.min(...own.map((o) => o[0])) };
-  });
+    return { qid, sig, os, d, ox: f[1], oy: f[2], sl, sw, xc, ring: fit };
+  };
+  let res = rows.map(track);
+  // أول الأسئلة يُضبط قبل أن يُعرف انحناء الورقة، فيُعاد التتبع من أسفل إلى أعلى ويُؤخذ الأدق
+  { const back = [...rows].reverse().map(track).reverse(); res = res.map((q, i) => (back[i].ring > q.ring ? back[i] : q)); }
   // الدائرة الفارغة فيها حرف مطبوع: يُطرح ربيع الحرف نفسه في الورقة
   const n = Math.max(...res.map((q) => q.d.length), 0);
   const read = (z) => {
@@ -491,8 +588,8 @@ function omMarks(loc, lay, page) {
   const s = res.map((q) => q.ring).sort((a, b) => a - b);
   const mid = s[s.length >> 1] || 0;
   // دائرة لم يُعثر على محيطها في مكانه: لا تُقرأ قراءة مؤكدة
-  for (const q of res) if (q.ring < mid * 0.3) { q.sure = false; q.why = q.why || 'faint'; }
-  return { res, sharp: s.length ? s[Math.floor(s.length * 0.2)] : 99 };
+  for (const q of res) if (q.ring < mid * 0.45) { q.sure = false; q.why = q.why || 'faint'; }
+  return { res, mid, sharp: s.length ? s[Math.floor(s.length * 0.2)] : 99 };
 }
 
 // ---- دائرة يرسمها الطالب حول الجواب ----
@@ -533,10 +630,12 @@ function omSpread(a, w, h, R, f) {
   return o;
 }
 // نسبة الجهات التي يحيط فيها خط الطالب بكل اختيار، من صفر إلى واحد
+// نقطة من الورقة المستوية إلى موضعها عند هذا السؤال في الورقة المصوّرة
+const omPlace = (q, x, y) => [x + q.ox + q.sw * (x - q.xc), y + q.oy + q.sl * (x - q.xc)];
 function omLoops(loc, plan, page, r, q, B) {
   const m = omMask(plan, page, r), mw = OM.W * OM_K, X0 = Math.round((B.x - plan.colW - 1.5) * OM_K), X1 = Math.round((B.x + 3.5) * OM_K), Y0 = Math.round((B.y - 1.5) * OM_K), Y1 = Math.round((B.y + B.h + 2.5) * OM_K), w = X1 - X0, h = Y1 - Y0;
   const a = new Float32Array(w * h);
-  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) a[i] = loc.at(...loc.M((X0 + x + 0.5) / OM_K + q.ox, (Y0 + y + 0.5) / OM_K + q.oy + q.sl * ((X0 + x + 0.5) / OM_K - q.xc)));
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) a[i] = loc.at(...loc.M(...omPlace(q, (X0 + x + 0.5) / OM_K, (Y0 + y + 0.5) / OM_K)));
   const bg = omSpread(omSpread(a, w, h, 3, Math.max), w, h, 3, Math.min);
   // خط القلم أوضح من محيط الدائرة المطبوع أو مثله: تُقاس به الصورة الأقل وضوحاً
   const mid = bg.slice().sort(), dark = 1 - Math.min(0.18, Math.max(0.07, (q.ring / Math.max(1, mid[mid.length >> 1])) * 0.7));
@@ -709,11 +808,11 @@ function omPaper(loc) {
 }
 // صورة السؤال وحده من الورقة، ليراها المعلم عند الشك
 function omCrop(loc, img, q, r) {
-  const xs = q.os.map((o) => o[1] + q.ox), ys = q.os.map((o) => o[2] + q.oy);
+  const xs = q.os.map((o) => o[1]), ys = q.os.map((o) => o[2]);
   const x1 = Math.max(...xs) > 105 ? 199 : 103, x0 = Math.max(9, Math.min(...xs) - 24), y0 = Math.min(...ys) - r - 6.5, y1 = Math.max(...ys) + r + 1.5, k = 7;
   const c = document.createElement('canvas'); c.width = Math.round((x1 - x0) * k); c.height = Math.round((y1 - y0) * k);
   const g = c.getContext('2d'), o = g.createImageData(c.width, c.height), W = img.width, H = img.height;
-  for (let y = 0, j = 0; y < c.height; y++) for (let x = 0; x < c.width; x++, j += 4) { const [u, v] = loc.M(x0 + x / k, y0 + y / k), a = Math.round(u - 0.5), b = Math.round(v - 0.5); if (a >= 0 && b >= 0 && a < W && b < H) { const p = (b * W + a) * 4; o.data[j] = img.data[p]; o.data[j + 1] = img.data[p + 1]; o.data[j + 2] = img.data[p + 2]; } o.data[j + 3] = 255; }
+  for (let y = 0, j = 0; y < c.height; y++) for (let x = 0; x < c.width; x++, j += 4) { const [u, v] = loc.M(...omPlace(q, x0 + x / k, y0 + y / k)), a = Math.round(u - 0.5), b = Math.round(v - 0.5); if (a >= 0 && b >= 0 && a < W && b < H) { const p = (b * W + a) * 4; o.data[j] = img.data[p]; o.data[j + 1] = img.data[p + 1]; o.data[j + 2] = img.data[p + 2]; } o.data[j + 3] = 255; }
   g.putImageData(o, 0, 0);
   return c.toDataURL('image/jpeg', 0.8);
 }
