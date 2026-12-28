@@ -2,7 +2,7 @@
 // connection), and the fonts from the cache once fetched.
 const VERSION = 38;
 const CACHE = `muallim-v${VERSION}`;
-const ASSETS = ['./', './index.html', './style.css', './fa.js', './core.js', './app.js', './tools.js', './student.js', './portfolio.js', './exams.js', './prep.js', './mdpage.js', './mdfill.js', './fill.html', './weekly.js', './sync.js', './sched.js', './kushoof.js', './scan.js', './omr.js', './papers.js', './amiri-400.woff2', './amiri-700.woff2',
+const ASSETS = ['./', './index.html', './style.css', './fa.js', './core.js', './app.js', './tools.js', './student.js', './portfolio.js', './exams.js', './prep.js', './mdpage.js', './mdlessons.js', './mdfill.js', './fill.html', './weekly.js', './sync.js', './sched.js', './kushoof.js', './scan.js', './omr.js', './papers.js', './amiri-400.woff2', './amiri-700.woff2',
   './xlsx-read.js', './xlsx.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));

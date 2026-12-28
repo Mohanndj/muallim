@@ -126,6 +126,8 @@
       if (a === 'set') {
         if (el.tagName === 'SELECT') st.v = norm(el.options[el.selectedIndex] ? el.options[el.selectedIndex].text : '');
         else { st.v = el.isContentEditable ? el.innerText : el.value; if (/^\d{4}-\d{2}-\d{2}/.test(st.v)) st.day = days(Date.parse(st.v.slice(0, 10)), midnight()); }
+        // ما كتبه من نص واجب الدرس أو اسمه يتبدل بنص الدرس التالي واسمه
+        if (cur && cur.f && cur.f.hw && norm(st.v) === norm(cur.f.hw)) st.from = 'hw'; else if (cur && norm(st.v) === norm(cur.t)) st.from = 't';
       } else if (isBox(el)) st.on = el.checked;
       return st;
     }
@@ -178,12 +180,13 @@
           var ms = Date.now() - t0, el = findStep(st, ms > 5000);
           if (!el && ms < 12000) { setTimeout(look, 250); return; }
           if (!el || forbidden(nameOf(el))) { done(st.name || 'خانة بلا اسم', notes); return; }
+          if (st.from && !(cur && (st.from === 't' ? cur.t : cur.f && cur.f.hw))) { done('نص واجب هذا الدرس غير موجود', notes); return; }
           if (st.a === 'set') {
             if (el.tagName === 'SELECT') {
               var o = [].slice.call(el.options).filter(function (x) { return norm(x.text) === st.v; })[0];
               if (!o) { if (ms < 12000) { setTimeout(look, 250); return; } done(st.name + ': ' + st.v, notes); return; }
               el.value = o.value; ['input', 'change'].forEach(function (t) { el.dispatchEvent(new Event(t, { bubbles: true })); });
-            } else write(el, st.day === undefined ? st.v : new Date(midnight() + st.day * 864e5).toISOString().slice(0, 10) + st.v.slice(10));
+            } else write(el, st.from ? (st.from === 't' ? cur.t : cur.f.hw) : st.day === undefined ? st.v : new Date(midnight() + st.day * 864e5).toISOString().slice(0, 10) + st.v.slice(10));
           } else {
             if (st.row) { var r = norm(el.closest(ROW) ? el.closest(ROW).textContent : '').slice(0, 60); if (r && notes.indexOf(r) < 0) notes.push(r); }
             if (!isBox(el) || el.checked !== st.on) el.click();
@@ -245,7 +248,7 @@
       if (got.tools.length) lines.push('✓ الوسائل: ' + got.tools.join('، '));
       if (wrote.length) lines.push('✓ كتبت: ' + wrote.join('، '));
       lines.push('<small style="color:#888">وجدت في الصفحة: ' + H.length + ' أقسام، ' + boxes().length + ' مربعات</small>');
-      homework('<p style="color:#23843f">' + lines.join('<br>') + '</p>' + (miss.length ? '<p style="color:#c0392b">لم أجد: ' + miss.join('، ') + '</p>' : '') +
+      homework((cur ? '<b>«' + cur.t.replace(/</g, '&lt;') + '»</b>' : '') + '<p style="color:#23843f">' + lines.join('<br>') + '</p>' + (miss.length ? '<p style="color:#c0392b">لم أجد: ' + miss.join('، ') + '</p>' : '') +
         (f.hw ? '<button id="mlm-hw" style="' + btn + 'background:#eef;color:#3478f6">انسخ نص الواجب</button><br>' : ''), miss.length);
       var hb = document.getElementById('mlm-hw');
       if (hb) hb.onclick = function () { navigator.clipboard.writeText(f.hw).then(function () { hb.textContent = 'نُسخ، الصقه في نافذة الواجب'; }, function () { prompt('انسخ الواجب', f.hw); }); };
@@ -272,19 +275,49 @@
     var STRAT = ['الفصل المقلوب', 'التعلم التعاوني', 'التعلم التشاركي', 'التعلم الذاتي', 'التعلم بالاكتشاف', 'التعلم المبني على حل المشكلات', 'التعلم المبني على المشاريع', 'التعلم المبني على اللعب', 'التعلم بالنمذجة', 'التعلم المتمايز', 'الخرائط الذهنية', 'العصف الذهني', 'دراسة حالة'];
     var TOOLS = ['الكتاب', 'كتب الكترونية', 'السبورة التقليدية', 'السبورة الذكية', 'الأقلام', 'جهاز عرض البيانات', 'جهاز الحاسب', 'صورة توضيحية', 'عروض تقديمية', 'الوسائط المتعددة (سمعية - بصرية)'];
     var MINE = { strat: ['التعلم التعاوني', 'العصف الذهني'], tools: ['الكتاب', 'السبورة التقليدية', 'الأقلام'], think: 'الملاحظة، والتحليل، والمقارنة، والاستنتاج.', close: 'تلخيص أهم أفكار الدرس مع الطلاب، وأسئلة سريعة للتحقق من الفهم.', notes: 'مراجعة الدرس من الكتاب، وحل أسئلة التقويم، والاستعداد للدرس القادم.' };
+    // دروس الكتاب بتحضيرها (mdlessons.js من موقع التطبيق): [{ t: اسم الدرس، f: { strat, tools, think, close, notes, hw } }]
+    var LES = [], cur = null;
+    function loadLessons(cb) {
+      if (window.MLM_LESSONS) { LES = window.MLM_LESSONS; cb(); return; }
+      var s = document.createElement('script'), end = false, go = function () { if (end) return; end = true; LES = Array.isArray(window.MLM_LESSONS) ? window.MLM_LESSONS : []; cb(); };
+      s.src = 'https://mohanndj.github.io/muallim/mdlessons.js?' + Date.now(); s.onload = s.onerror = go; setTimeout(go, 5000);
+      document.head.appendChild(s);
+    }
+    // اسم الدرس كما يُقارن: بلا تشكيل ولا رموز، والأرقام لاتينية وبترتيب ثابت («الآيات (9-1)» = «الآيات (1-9)»)
+    function key(t) { return norm(t).replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); }).replace(/(\d+)\s*[-–—]\s*(\d+)/g, function (m, a, b) { return Math.min(a, b) + ' ' + Math.max(a, b); }).replace(/[^\u0621-\u064a0-9]+/g, ' ').trim(); }
+    // الدرس المفتوح: اختيار قائمة «الدرس» أولاً ثم نص الصفحة؛ أطول اسم موجود، وإن تساوى درسان فلا يُخمَّن
+    function detect() {
+      var sel = [].slice.call(document.querySelectorAll('select')).filter(function (x) { return !x.closest('#mlm-box'); }).map(function (x) { return x.selectedIndex >= 0 ? x.options[x.selectedIndex].text : ''; });
+      var words = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), n;
+      while ((n = w.nextNode())) { var p = n.parentElement; if (p && n.nodeValue.trim() && !p.closest('#mlm-box,select,script,style') && p.getClientRects().length) words.push(n.nodeValue); }
+      var texts = [sel.join(' | '), words.join(' | ')];
+      for (var i = 0; i < 2; i++) {
+        var hay = ' ' + key(texts[i]) + ' ', hits = LES.filter(function (l) { return hay.indexOf(' ' + key(l.t) + ' ') >= 0; });
+        hits = hits.filter(function (l) { return !hits.some(function (o) { return o !== l && (' ' + key(o.t) + ' ').indexOf(' ' + key(l.t) + ' ') >= 0 && key(o.t) !== key(l.t); }); });
+        if (hits.length === 1) return hits[0];
+      }
+      return null;
+    }
     function mine() { try { var m = JSON.parse(localStorage.getItem('mlm-fill')); if (m && typeof m === 'object') Object.keys(MINE).forEach(function (k) { if (Array.isArray(MINE[k]) ? Array.isArray(m[k]) : typeof m[k] === 'string') MINE[k] = m[k]; }); } catch (e) { /* أول مرة */ } return MINE; }
     function ask() {
       var m = mine(), esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); };
       var opts = function (k, all) { return all.map(function (o) { return '<label style="display:inline-block;background:#f2f2f7;border-radius:12px;padding:5px 10px;margin:3px 0 3px 5px"><input type="checkbox" data-mlm="' + k + '" value="' + esc(o) + '"' + (m[k].indexOf(o) >= 0 ? ' checked' : '') + ' style="margin-left:6px;width:18px;height:18px;vertical-align:middle">' + esc(o) + '</label>'; }).join(''); };
       var area = function (k) { return '<b>' + TEXTS[k] + '</b><textarea data-mlm="' + k + '"' + (k === 'notes' ? ' maxlength="500"' : '') + ' style="display:block;box-sizing:border-box;width:100%;height:64px;margin:2px 0 8px;border:1px solid #ccc;border-radius:10px;padding:6px;font:inherit;color:#111;background:#fff">' + esc(m[k]) + '</textarea>'; };
-      show('<button id="mlm-go" style="' + btn + 'background:#1a8f5c;color:#fff;width:100%;margin:6px 0;padding:12px">عبّئ هذا الدرس</button>' +
+      cur = detect();
+      show((LES.length ? '<label>الدرس <select id="mlm-les" style="width:100%;font:inherit;padding:8px;border-radius:10px;border:1px solid #ccc;background:#fff;color:#111"><option value="">بلا درس: نصوصي العامة</option>' + LES.map(function (l, i) { return '<option value="' + i + '"' + (l === cur ? ' selected' : '') + '>' + esc(l.t) + '</option>'; }).join('') + '</select></label>' + (cur ? '' : '<small style="color:#c0392b">لم أعرف الدرس من الصفحة، فاختره.</small>') : '') +
+        '<button id="mlm-go" style="' + btn + 'background:#1a8f5c;color:#fff;width:100%;margin:6px 0;padding:12px">عبّئ هذا الدرس</button>' +
         '<details style="margin:6px 0"><summary style="padding:6px 0;color:#3478f6">عدّل الاستراتيجيات والوسائل والنصوص</summary><b>الاستراتيجيات</b><br>' + opts('strat', STRAT) + '<br><b>الوسائل</b><br>' + opts('tools', TOOLS) + '<br>' + area('think') + area('close') + area('notes') + '</details>' +
         '<button id="mlm-clip" style="' + btn + 'background:#eef;color:#3478f6">عبّئ من تحضير نسخته من «مساعد المعلم»</button>');
       document.getElementById('mlm-go').onclick = function () {
         var f = { strat: [], tools: [] };
         [].slice.call(box.querySelectorAll('[data-mlm]')).forEach(function (x) { var k = x.getAttribute('data-mlm'); if (x.type === 'checkbox') { if (x.checked) f[k].push(x.value); } else f[k] = x.value.trim(); });
         try { localStorage.setItem('mlm-fill', JSON.stringify(f)); } catch (e) { /* يعمل بلا حفظ */ }
-        fill({ t: 'تحضير الدرس', f: { strat: f.strat.join('\n'), tools: f.tools.join('\n'), think: f.think, close: f.close, notes: f.notes } });
+        var ls = document.getElementById('mlm-les');
+        cur = ls && ls.value !== '' ? LES[+ls.value] : null;
+        var b = cur ? cur.f || {} : {}, join = function (v) { return Array.isArray(v) ? v.join('\n') : v; };
+        ['think', 'close', 'notes'].forEach(function (k) { if (b[k]) f[k] = b[k]; });
+        ['strat', 'tools'].forEach(function (k) { if (b[k] && b[k].length) f[k] = list(join(b[k])); });
+        fill({ t: cur ? cur.t : 'تحضير الدرس', f: { strat: f.strat.join('\n'), tools: f.tools.join('\n'), think: f.think, close: f.close, notes: f.notes, hw: b.hw } });
       };
       document.getElementById('mlm-clip').onclick = function () {
         var no = function () { report('لم أجد تحضيراً منسوخاً. انسخه من الدرس في «مساعد المعلم» ثم أعد المحاولة.'); };
@@ -293,7 +326,7 @@
     }
     // داخل تطبيق «تحضير مدرستي» يصل التحضير مباشرة (window.__mlmData) بلا حافظة
     if (window.__mlmData) { var d = window.__mlmData; window.__mlmData = null; try { fill(d); } catch (e) { report('تعذّرت التعبئة: ' + e.message); } }
-    else ask();
+    else loadLessons(ask);
   }
   if (typeof Acts === 'undefined') mdFill(); else window.mdFillSrc = mdFill.toString();
 })();
