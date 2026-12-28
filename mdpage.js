@@ -86,6 +86,128 @@
       return out;
     }
 
+    // ---- الواجب: يضيفه المعلم بيده مرة واحدة والزر يراقب، ثم يعيد الخطوات نفسها في كل درس ----
+    // تُحفظ الخطوات في جوال المعلم فقط (localStorage['mlm-hw'] على موقع المنصة)، ولا يُضغط «حفظ وإنهاء» ولا «حذف» أبداً.
+    var HWKEY = 'mlm-hw';
+    var ROW = 'li,tr,[role=option],[role=row],[role=listitem],mat-option,.card';
+    var hwSteps = function () { try { var h = JSON.parse(localStorage.getItem(HWKEY)); return Array.isArray(h) && h.length ? h : null; } catch (e) { return null; } };
+    var forbidden = function (t) { return t.indexOf('حفظ وانهاء') >= 0 || t.indexOf('حذف') >= 0; };
+    // الصفحة وما فيها من إطارات الموقع نفسه
+    function docs() { var out = [document]; [].slice.call(document.querySelectorAll('iframe')).forEach(function (f) { try { if (f.contentDocument && f.contentDocument.body && f.getClientRects().length) out.push(f.contentDocument); } catch (e) { /* إطار من موقع آخر */ } }); return out; }
+    var isBox = function (el) { return el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio'); };
+    var isText = function (el) { return el.tagName === 'TEXTAREA' || el.isContentEditable || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|file|image)$/.test(el.type)); };
+    var DLG = '[role=dialog],dialog[open],.modal,.p-dialog,mat-dialog-container,.cdk-overlay-pane';
+    var inDlg = function (el) { return !!el.closest(DLG) || el.ownerDocument !== document; };
+    var sig = function (el) { return el.tagName + '.' + String(el.getAttribute('class') || '').split(/\s+/).filter(function (c) { return c && !/active|selected|checked|focus|hover|open|show|dirty|touched|valid|pristine/i.test(c); }).slice(0, 2).join('.'); };
+    // اسم العنصر: نص الزر، أو اسم الخانة المكتوب لها أو قبلها
+    function nameOf(el) {
+      if (!isBox(el) && !isText(el) && el.tagName !== 'SELECT') return norm(el.textContent || el.value || el.getAttribute('aria-label') || el.title).slice(0, 80);
+      var l = el.closest('label') || (el.id && el.ownerDocument.querySelector('label[for="' + CSS.escape(el.id) + '"]'));
+      if (l && norm(l.textContent) && el.tagName !== 'SELECT') return norm(l.textContent).slice(0, 80);
+      if (l && l !== el.closest('label')) return norm(l.textContent).slice(0, 80);
+      var t = norm(el.getAttribute('aria-label') || el.placeholder || el.name || '');
+      if (t) return t.slice(0, 80);
+      var p = el.previousElementSibling || (el.parentElement && el.parentElement.previousElementSibling);
+      return p ? norm(p.textContent).slice(0, 80) : '';
+    }
+    function sameKind(st) {
+      var out = [];
+      docs().forEach(function (d) { [].slice.call(d.querySelectorAll(st.tag)).forEach(function (el) { if (!el.closest('#mlm-box') && !el.disabled && (isBox(el) || el.getClientRects().length) && (!st.type || el.type === st.type) && inDlg(el) === st.dlg) out.push(el); }); });
+      return out;
+    }
+    var days = function (a, b) { return Math.round((a - b) / 864e5); };
+    var midnight = function () { var d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); };
+    function stepOf(el, a) {
+      var st = { a: a, tag: el.tagName.toLowerCase(), type: el.tagName === 'INPUT' ? el.type : '', name: nameOf(el), sig: sig(el), dlg: inDlg(el), row: !!el.closest(ROW) };
+      if (el.id && !/\d/.test(el.id)) st.id = el.id;
+      var same = sameKind(st);
+      st.n = Math.max(0, same.filter(function (x) { return nameOf(x) === st.name; }).indexOf(el));
+      if (st.row) st.i = Math.max(0, same.filter(function (x) { return x.closest(ROW) && sig(x) === st.sig; }).indexOf(el));
+      if (a === 'set') {
+        if (el.tagName === 'SELECT') st.v = norm(el.options[el.selectedIndex] ? el.options[el.selectedIndex].text : '');
+        else { st.v = el.isContentEditable ? el.innerText : el.value; if (/^\d{4}-\d{2}-\d{2}/.test(st.v)) st.day = days(Date.parse(st.v.slice(0, 10)), midnight()); }
+      } else if (isBox(el)) st.on = el.checked;
+      return st;
+    }
+    // العنصر نفسه في درس آخر. «late»: طال الانتظار، فإن كان من قائمة (اسم الواجب يختلف من درس لآخر) يؤخذ ما في موضعه
+    function findStep(st, late) {
+      var same = sameKind(st), hit = null;
+      if (st.id) hit = same.filter(function (x) { return x.id === st.id; })[0];
+      if (!hit) { var eq = same.filter(function (x) { return nameOf(x) === st.name; }); if (st.name) hit = eq[st.n] || (st.row ? eq[eq.length - 1] : eq.length === 1 ? eq[0] : null); else if (eq.length === 1 && st.sig === sig(eq[0])) hit = eq[0]; }
+      if (!hit && late && st.row) { var L = same.filter(function (x) { return x.closest(ROW) && sig(x) === st.sig; }); hit = L[Math.min(st.i || 0, L.length - 1)] || null; }
+      return hit;
+    }
+    function teach(done) {
+      var steps = [], seen = [];
+      function push(st) {
+        var last = steps[steps.length - 1];
+        if (st.a === 'set' && last && last.a === 'set' && last.tag === st.tag && last.name === st.name && last.n === st.n) steps[steps.length - 1] = st; else steps.push(st);
+        var c = document.getElementById('mlm-n'); if (c) c.textContent = 'حفظت ' + steps.length + ' خطوة';
+      }
+      function onClick(e) {
+        var t = e.target;
+        if (!t || !t.closest || t.closest('#mlm-box')) return;
+        var l = t.closest('label');
+        if (l && l.control && l.control !== t && isBox(l.control)) return; // ضغطة على خانة الاختيار تصل بعدها
+        var el = t.closest('button,a,input,select,textarea,[contenteditable=true],[role=button],[role=option],[role=tab],[role=menuitem],[role=checkbox],[role=radio],mat-option,li,tr') || t;
+        if (el.tagName === 'SELECT' || (isText(el) && !el.readOnly)) return;
+        if (forbidden(nameOf(el))) { stop(); return; }
+        if (el.type === 'file') { alertBad(); return; }
+        push(stepOf(el, 'click'));
+      }
+      function onChange(e) { var el = e.target; if (!el || !el.closest || el.closest('#mlm-box') || isBox(el) || el.type === 'file') return; if (isText(el) || el.tagName === 'SELECT') push(stepOf(el, 'set')); }
+      function alertBad() { var c = document.getElementById('mlm-n'); if (c) c.textContent = 'إرفاق ملف لا يمكن إعادته آلياً؛ اختر واجباً من البنك أو نصاً.'; }
+      function hook() { docs().forEach(function (d) { if (seen.indexOf(d) >= 0) return; seen.push(d); d.addEventListener('click', onClick, true); d.addEventListener('change', onChange, true); }); }
+      function stop() {
+        clearInterval(iv);
+        seen.forEach(function (d) { d.removeEventListener('click', onClick, true); d.removeEventListener('change', onChange, true); });
+        if (steps.length) { try { localStorage.setItem(HWKEY, JSON.stringify(steps)); } catch (e) { report('لم يسمح المتصفح بحفظ الطريقة.'); return; } }
+        done(steps.length);
+      }
+      hook(); var iv = setInterval(hook, 500);
+      show('<b>أضف الواجب الآن بيدك كالمعتاد، وأنا أحفظ الطريقة.</b><br><span id="mlm-n" style="color:#666"></span><button id="mlm-done" style="' + btn + 'background:#1a8f5c;color:#fff">انتهيت</button>');
+      document.getElementById('mlm-done').onclick = stop;
+    }
+    function replay(steps, done) {
+      var i = 0, notes = [];
+      (function next() {
+        if (i >= steps.length) { done(null, notes); return; }
+        var st = steps[i], t0 = Date.now();
+        show('<p>أضيف الواجب… ' + (i + 1) + ' من ' + steps.length + '</p>');
+        (function look() {
+          var ms = Date.now() - t0, el = findStep(st, ms > 5000);
+          if (!el && ms < 12000) { setTimeout(look, 250); return; }
+          if (!el || forbidden(nameOf(el))) { done(st.name || 'خانة بلا اسم', notes); return; }
+          if (st.a === 'set') {
+            if (el.tagName === 'SELECT') {
+              var o = [].slice.call(el.options).filter(function (x) { return norm(x.text) === st.v; })[0];
+              if (!o) { if (ms < 12000) { setTimeout(look, 250); return; } done(st.name + ': ' + st.v, notes); return; }
+              el.value = o.value; ['input', 'change'].forEach(function (t) { el.dispatchEvent(new Event(t, { bubbles: true })); });
+            } else write(el, st.day === undefined ? st.v : new Date(midnight() + st.day * 864e5).toISOString().slice(0, 10) + st.v.slice(10));
+          } else {
+            if (st.row) { var r = norm(el.closest(ROW) ? el.closest(ROW).textContent : '').slice(0, 60); if (r && notes.indexOf(r) < 0) notes.push(r); }
+            if (!isBox(el) || el.checked !== st.on) el.click();
+          }
+          i++; setTimeout(next, 600);
+        })();
+      })();
+    }
+    // بعد التعبئة: يضيف الواجب إن تعلّمه، وإلا يعرض أن يتعلّمه
+    function homework(html, miss) {
+      var esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'); };
+      var end = '<p><b>راجع ثم اضغط «حفظ وإنهاء».</b></p>';
+      function offer(msg, label) {
+        report(html + msg + '<button id="mlm-teach" style="' + btn + 'background:#1a8f5c;color:#fff">' + label + '</button>', miss);
+        document.getElementById('mlm-teach').onclick = function () { teach(function (n) { report(n ? '<p style="color:#23843f">✓ حفظت طريقة الواجب، وسأضيفه وحدي من الدرس القادم.</p>' + end : '<p>لم تُسجَّل أي خطوة.</p>'); }); };
+      }
+      var steps = hwSteps();
+      if (!steps) { offer('<p><b>الواجب:</b> أضفه بيدك هذه المرة فقط، وأحفظ طريقتك فأضيفه وحدي بعدها.</p>', 'علّمني إضافة الواجب'); return; }
+      replay(steps, function (bad, notes) {
+        if (bad) offer('<p style="color:#c0392b">توقفت في الواجب عند: ' + esc(bad) + '. أكمله بيدك، أو علّمني من جديد.</p>', 'علّمني من جديد');
+        else offer('<p style="color:#23843f">✓ نفّذت خطوات إضافة الواجب' + (notes.length ? '، واخترت: ' + esc(notes.join('، ')) : '') + '. تأكد من ظهوره في الصفحة.</p>' + end, 'غيّر طريقة الواجب');
+      });
+    }
+
     function fill(data) {
       var H = heads();
       var has = function (k) { return H.some(function (h) { return h.k === k; }); };
@@ -123,9 +245,8 @@
       if (got.tools.length) lines.push('✓ الوسائل: ' + got.tools.join('، '));
       if (wrote.length) lines.push('✓ كتبت: ' + wrote.join('، '));
       lines.push('<small style="color:#888">وجدت في الصفحة: ' + H.length + ' أقسام، ' + boxes().length + ' مربعات</small>');
-      report('<p><b>«' + (data.t || '') + '»</b></p><p style="color:#23843f">' + lines.join('<br>') + '</p>' + (miss.length ? '<p style="color:#c0392b">لم أجد: ' + miss.join('، ') + '</p>' : '') +
-        '<p><b>بقي عليك:</b> أضف واجباً أو نشاطاً من أزرار المنصة (تشترط واحداً على الأقل)، ثم راجع واضغط «حفظ وإنهاء».</p>' +
-        (f.hw ? '<button id="mlm-hw" style="' + btn + 'background:#1a8f5c;color:#fff">انسخ نص الواجب</button>' : ''), miss.length);
+      homework('<p style="color:#23843f">' + lines.join('<br>') + '</p>' + (miss.length ? '<p style="color:#c0392b">لم أجد: ' + miss.join('، ') + '</p>' : '') +
+        (f.hw ? '<button id="mlm-hw" style="' + btn + 'background:#eef;color:#3478f6">انسخ نص الواجب</button><br>' : ''), miss.length);
       var hb = document.getElementById('mlm-hw');
       if (hb) hb.onclick = function () { navigator.clipboard.writeText(f.hw).then(function () { hb.textContent = 'نُسخ، الصقه في نافذة الواجب'; }, function () { prompt('انسخ الواجب', f.hw); }); };
     }
