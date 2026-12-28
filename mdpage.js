@@ -287,15 +287,17 @@
     function key(t) { return norm(t).replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); }).replace(/(\d+)\s*[-–—]\s*(\d+)/g, function (m, a, b) { return Math.min(a, b) + ' ' + Math.max(a, b); }).replace(/[^\u0621-\u064a0-9]+/g, ' ').trim(); }
     // الدرس المفتوح: اختيار قائمة «الدرس» أولاً ثم نص الصفحة؛ أطول اسم موجود، وإن تساوى درسان فلا يُخمَّن
     function detect() {
-      var sel = [].slice.call(document.querySelectorAll('select')).filter(function (x) { return !x.closest('#mlm-box'); }).map(function (x) { return x.selectedIndex >= 0 ? x.options[x.selectedIndex].text : ''; });
+      var hitsIn = function (t) {
+        var hay = ' ' + key(t) + ' ', hits = LES.filter(function (l) { return hay.indexOf(' ' + key(l.t) + ' ') >= 0; });
+        return hits.filter(function (l) { return !hits.some(function (o) { return o !== l && (' ' + key(o.t) + ' ').indexOf(' ' + key(l.t) + ' ') >= 0 && key(o.t) !== key(l.t); }); });
+      };
+      var texts = [].slice.call(document.querySelectorAll('select')).filter(function (x) { return !x.closest('#mlm-box'); }).map(function (x) { return x.selectedIndex >= 0 ? x.options[x.selectedIndex].text : ''; }).reverse();
       var words = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), n;
       while ((n = w.nextNode())) { var p = n.parentElement; if (p && n.nodeValue.trim() && !p.closest('#mlm-box,select,script,style') && p.getClientRects().length) words.push(n.nodeValue); }
-      var texts = [sel.join(' | '), words.join(' | ')];
-      for (var i = 0; i < 2; i++) {
-        var hay = ' ' + key(texts[i]) + ' ', hits = LES.filter(function (l) { return hay.indexOf(' ' + key(l.t) + ' ') >= 0; });
-        hits = hits.filter(function (l) { return !hits.some(function (o) { return o !== l && (' ' + key(o.t) + ' ').indexOf(' ' + key(l.t) + ' ') >= 0 && key(o.t) !== key(l.t); }); });
-        if (hits.length === 1) return hits[0];
-      }
+      // ما كُتب بعد كلمة «الدرس» أولاً: اسم الوحدة قد يكون اسم درس آخر («الطهارة»)
+      words.forEach(function (x, i) { var k = key(x); if (k === 'الدرس' || k === 'اسم الدرس') texts.push(words[i + 1] || ''); else if (/^(اسم )?الدرس /.test(k)) texts.push(x); });
+      texts.push(words.join(' | '));
+      for (var i = 0; i < texts.length; i++) { var h = hitsIn(texts[i]); if (h.length === 1) return h[0]; if (h.length) return null; }
       return null;
     }
     function mine() { try { var m = JSON.parse(localStorage.getItem('mlm-fill')); if (m && typeof m === 'object') Object.keys(MINE).forEach(function (k) { if (Array.isArray(MINE[k]) ? Array.isArray(m[k]) : typeof m[k] === 'string') MINE[k] = m[k]; }); } catch (e) { /* أول مرة */ } return MINE; }
