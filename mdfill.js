@@ -4,10 +4,9 @@
 // هنا: نسخ تحضير الدرس للتعبئة، وشرح تجهيز الإشارة مرة واحدة.
 
 const MD_MARK = 'مساعد المعلم|تحضير';
-// الإشارة المرجعية تحمّل أحدث نسخة من mdpage.js من موقع التطبيق (فلا يحتاج إعادة تجهيزها بعد كل تحسين)،
-// وإن منعت المنصة التحميل عملت النسخة المحفوظة في الإشارة نفسها.
-const MD_URL = 'https://mohanndj.github.io/muallim/mdpage.js';
-const mdBookmark = () => `javascript:${encodeURIComponent(`(function(){var s=document.createElement('script');s.src='${MD_URL}?'+Date.now();s.onerror=function(){(${window.mdFillSrc})()};document.head.appendChild(s)})()`)}`;
+// الإشارة المرجعية قصيرة عمداً: خانة العنوان في كروم أندرويد تقصّ ما زاد على ٥٠٠٠ حرف فلا يعمل الزر.
+// تحمّل أحدث mdpage.js من موقع التطبيق، وتُظهر شريطاً فور الضغط ليُعرف أنها عملت؛ وإن منعته المنصة جُرّب إدراج نصه، وإلا ظهر السبب.
+const mdBookmark = () => `javascript:${encodeURIComponent(`(function(){var d=document,m=d.createElement('div'),s=d.createElement('script'),u='https://mohanndj.github.io/muallim/mdpage.js?'+Date.now();m.id='mlm-box';m.style='position:fixed;top:8px;left:8px;right:8px;z-index:2147483647;background:#1a8f5c;color:#fff;padding:14px;border-radius:14px;text-align:center;font:18px Tahoma';m.textContent='تعبئة: لحظة…';d.body.appendChild(m);s.src=u;s.onerror=function(){fetch(u).then(function(r){return r.text()}).then(function(t){var i=d.createElement('script');i.textContent=t;d.head.appendChild(i)}).catch(function(){m.textContent='تعبئة: لم يُحمَّل الزر في هذه الصفحة'})};d.head.appendChild(s)})()`)}`;
 
 // ---- في التطبيق: نسخ التحضير للتعبئة، وتجهيز الزر مرة واحدة ----
 // منصة مدرستي تُفتح في تطبيق كروم نفسه (لا في نافذة التطبيق المصغرة) حتى يعمل فيها زر «تعبئة»

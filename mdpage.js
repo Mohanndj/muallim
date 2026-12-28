@@ -3,7 +3,7 @@
 // الخطوة الأولى (المعلومات الأساسية) يضغط «التالي»، وفي الثانية يؤشّر كل الأهداف وكل المحتوى الرقمي،
 // والاستراتيجيات والوسائل التي اختارها المعلم، ويكتب مهارات التفكير وإغلاق الدرس وتعليمات المعلم.
 // لا يحفظ ولا يرسل شيئاً: المعلم يراجع ثم يضغط «حفظ وإنهاء» بنفسه.
-// في التطبيق يُحمَّل هذا الملف ليؤخذ نصه للإشارة المرجعية فقط (window.mdFillSrc).
+// في التطبيق نفسه (Acts معرّفة) لا يفعل شيئاً.
 (function () {
   function mdFill() {
     var MARK = 'مساعد المعلم|تحضير';
@@ -280,7 +280,9 @@
     function loadLessons(cb) {
       if (window.MLM_LESSONS) { LES = window.MLM_LESSONS; cb(); return; }
       var s = document.createElement('script'), end = false, go = function () { if (end) return; end = true; LES = Array.isArray(window.MLM_LESSONS) ? window.MLM_LESSONS : []; cb(); };
-      s.src = 'https://mohanndj.github.io/muallim/mdlessons.js?' + Date.now(); s.onload = s.onerror = go; setTimeout(go, 5000);
+      s.src = 'https://mohanndj.github.io/muallim/mdlessons.js?' + Date.now(); s.onload = go; setTimeout(go, 5000);
+      // منعت المنصة الملف: يُدرج نصه
+      s.onerror = function () { fetch(s.src).then(function (r) { return r.text(); }).then(function (t) { var i = document.createElement('script'); i.textContent = t; document.head.appendChild(i); go(); }).catch(go); };
       document.head.appendChild(s);
     }
     // اسم الدرس كما يُقارن: بلا تشكيل ولا رموز، والأرقام لاتينية وبترتيب ثابت («الآيات (9-1)» = «الآيات (1-9)»)
@@ -330,5 +332,5 @@
     if (window.__mlmData) { var d = window.__mlmData; window.__mlmData = null; try { fill(d); } catch (e) { report('تعذّرت التعبئة: ' + e.message); } }
     else loadLessons(ask);
   }
-  if (typeof Acts === 'undefined') mdFill(); else window.mdFillSrc = mdFill.toString();
+  if (typeof Acts === 'undefined') mdFill();
 })();
