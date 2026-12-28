@@ -1,5 +1,5 @@
 // التعبئة داخل صفحة «إعداد الدرس» في منصة مدرستي. هذا الملف يعمل في صفحة المنصة نفسها (لا في التطبيق):
-// تستدعيه الإشارة المرجعية «تعبئة» في كروم وهو داخل حسابه، فيقرأ التحضير المنسوخ من التطبيق، ثم:
+// تستدعيه الإشارة المرجعية «تعبئة» في كروم وهو داخل حسابه، فيعبّئ باختياراته المحفوظة أو بتحضير منسوخ من التطبيق:
 // الخطوة الأولى (المعلومات الأساسية) يضغط «التالي»، وفي الثانية يؤشّر كل الأهداف وكل المحتوى الرقمي،
 // والاستراتيجيات والوسائل التي اختارها المعلم، ويكتب مهارات التفكير وإغلاق الدرس وتعليمات المعلم.
 // لا يحفظ ولا يرسل شيئاً: المعلم يراجع ثم يضغط «حفظ وإنهاء» بنفسه.
@@ -147,13 +147,31 @@
       if (i < 0) { ask(); return; }
       try { fill(JSON.parse(raw.slice(i + MARK.length))); } catch (e) { report('التحضير المنسوخ ناقص. انسخه من التطبيق مرة أخرى. (' + e.message + ')'); }
     }
+    // بلا تحضير منسوخ: اختيارات المعلم ونصوصه المحفوظة في هذا الجوال تُستعمل لكل درس، ويعدّلها من هنا متى شاء
+    var STRAT = ['الفصل المقلوب', 'التعلم التعاوني', 'التعلم التشاركي', 'التعلم الذاتي', 'التعلم بالاكتشاف', 'التعلم المبني على حل المشكلات', 'التعلم المبني على المشاريع', 'التعلم المبني على اللعب', 'التعلم بالنمذجة', 'التعلم المتمايز', 'الخرائط الذهنية', 'العصف الذهني', 'دراسة حالة'];
+    var TOOLS = ['الكتاب', 'كتب الكترونية', 'السبورة التقليدية', 'السبورة الذكية', 'الأقلام', 'جهاز عرض البيانات', 'جهاز الحاسب', 'صورة توضيحية', 'عروض تقديمية', 'الوسائط المتعددة (سمعية - بصرية)'];
+    var MINE = { strat: ['التعلم التعاوني', 'العصف الذهني'], tools: ['الكتاب', 'السبورة التقليدية', 'الأقلام'], think: 'الملاحظة، والتحليل، والمقارنة، والاستنتاج.', close: 'تلخيص أهم أفكار الدرس مع الطلاب، وأسئلة سريعة للتحقق من الفهم.', notes: 'مراجعة الدرس من الكتاب، وحل أسئلة التقويم، والاستعداد للدرس القادم.' };
+    function mine() { try { var m = JSON.parse(localStorage.getItem('mlm-fill')); if (m && typeof m === 'object') Object.keys(MINE).forEach(function (k) { if (Array.isArray(MINE[k]) ? Array.isArray(m[k]) : typeof m[k] === 'string') MINE[k] = m[k]; }); } catch (e) { /* أول مرة */ } return MINE; }
     function ask() {
-      show('<p>لم أجد تحضيراً منسوخاً. في «مساعد المعلم» افتح الدرس واضغط «عبّئ في مدرستي»، ثم ارجع هنا واضغط «تعبئة». أو الصقه هنا:</p><textarea id="mlm-t" style="width:100%;height:70px;border:1px solid #ccc;border-radius:10px;padding:6px"></textarea><button id="mlm-go" style="' + btn + 'background:#1a8f5c;color:#fff">عبّئ</button>');
-      document.getElementById('mlm-go').onclick = function () { start(document.getElementById('mlm-t').value); };
+      var m = mine(), esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); };
+      var opts = function (k, all) { return all.map(function (o) { return '<label style="display:inline-block;background:#f2f2f7;border-radius:12px;padding:5px 10px;margin:3px 0 3px 5px"><input type="checkbox" data-mlm="' + k + '" value="' + esc(o) + '"' + (m[k].indexOf(o) >= 0 ? ' checked' : '') + ' style="margin-left:6px;width:18px;height:18px;vertical-align:middle">' + esc(o) + '</label>'; }).join(''); };
+      var area = function (k) { return '<b>' + TEXTS[k] + '</b><textarea data-mlm="' + k + '"' + (k === 'notes' ? ' maxlength="500"' : '') + ' style="display:block;box-sizing:border-box;width:100%;height:64px;margin:2px 0 8px;border:1px solid #ccc;border-radius:10px;padding:6px;font:inherit;color:#111;background:#fff">' + esc(m[k]) + '</textarea>'; };
+      show('<button id="mlm-go" style="' + btn + 'background:#1a8f5c;color:#fff;width:100%;margin:6px 0;padding:12px">عبّئ هذا الدرس</button>' +
+        '<details style="margin:6px 0"><summary style="padding:6px 0;color:#3478f6">عدّل الاستراتيجيات والوسائل والنصوص</summary><b>الاستراتيجيات</b><br>' + opts('strat', STRAT) + '<br><b>الوسائل</b><br>' + opts('tools', TOOLS) + '<br>' + area('think') + area('close') + area('notes') + '</details>' +
+        '<button id="mlm-clip" style="' + btn + 'background:#eef;color:#3478f6">عبّئ من تحضير نسخته من «مساعد المعلم»</button>');
+      document.getElementById('mlm-go').onclick = function () {
+        var f = { strat: [], tools: [] };
+        [].slice.call(box.querySelectorAll('[data-mlm]')).forEach(function (x) { var k = x.getAttribute('data-mlm'); if (x.type === 'checkbox') { if (x.checked) f[k].push(x.value); } else f[k] = x.value.trim(); });
+        try { localStorage.setItem('mlm-fill', JSON.stringify(f)); } catch (e) { /* يعمل بلا حفظ */ }
+        fill({ t: 'تحضير الدرس', f: { strat: f.strat.join('\n'), tools: f.tools.join('\n'), think: f.think, close: f.close, notes: f.notes } });
+      };
+      document.getElementById('mlm-clip').onclick = function () {
+        var no = function () { report('لم أجد تحضيراً منسوخاً. انسخه من الدرس في «مساعد المعلم» ثم أعد المحاولة.'); };
+        if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(function (t) { if ((t || '').indexOf(MARK) < 0) no(); else start(t); }, no); else no();
+      };
     }
     // داخل تطبيق «تحضير مدرستي» يصل التحضير مباشرة (window.__mlmData) بلا حافظة
     if (window.__mlmData) { var d = window.__mlmData; window.__mlmData = null; try { fill(d); } catch (e) { report('تعذّرت التعبئة: ' + e.message); } }
-    else if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(function (t) { start(t || ''); }, ask);
     else ask();
   }
   if (typeof Acts === 'undefined') mdFill(); else window.mdFillSrc = mdFill.toString();
