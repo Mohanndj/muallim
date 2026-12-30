@@ -864,7 +864,8 @@ function omItem(it) {
     ${s ? '' : `<label>لمن هذه الورقة؟<select data-om="${it.id}"><option value="">اختر الطالب</option>${T.classes.map((c) => `<optgroup label="${esc(c.name)}">${studentsIn(c.id).map((z) => `<option value="${z.id}">${esc(z.name)}${omHasRes(x, z) ? ' (صُحّح)' : ''}</option>`).join('')}</optgroup>`).join('')}</select></label>`}
     ${left.map((c) => { const q = x.qs.find((z) => z.id === c.q); return `<div class="om-chk"><p class="hint">${c.why === 'two' ? 'اختار أكثر من جواب' : 'الإجابة غير واضحة'}: ماذا اختار؟</p><img src="${c.img}" alt=""><div class="chips">${c.os.map((o, k) => `<button type="button" class="chip" data-act="om-set" data-id="${it.id}" data-q="${c.q}" data-k="${k}">${q.type === 'tf' ? (o ? 'صح' : 'خطأ') : LETTERS[k]}</button>`).join('')}<button type="button" class="chip" data-act="om-set" data-id="${it.id}" data-q="${c.q}" data-k="-1">لا إجابة</button></div></div>`; }).join('')}
     ${it.lost ? `<p class="hint red">${it.lost} من أسئلة هذه الورقة تغيّرت في التطبيق بعد طباعتها فلم تُصحَّح.</p>` : ''}
-    ${text ? '<p class="hint">بقي سؤال مقالي أو صفحة أخرى.</p>' : ''}</div>`;
+    ${text ? '<p class="hint">بقي سؤال مقالي أو صفحة أخرى.</p>' : ''}
+    ${s && !left.length ? ppOneBtn(x.id, s.id) : ''}</div>`;
 }
 function omList() {
   if (!om || !$('omOut')) return;

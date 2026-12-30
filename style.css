@@ -740,3 +740,4 @@ p.center { text-align: center; }
 .om-chk img { display: block; width: 100%; border-radius: 10px; border: 1px solid var(--line); margin-bottom: 6px; }
 .om-chk .chips { margin: 0; }
 .om-chk .chip { border: 1px solid var(--line); }
+.pp-one { margin-top: 8px; }

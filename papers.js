@@ -33,6 +33,24 @@ ppDo(async () => {
 });
 const ppStep = (x) => { const n = ppOf(x.id).length; return n ? `<button type="button" class="om-step" data-act="pp-open" data-ex="${x.id}"><i>3</i><span><b>أرسل صور الأوراق للتدقيق</b><small>المحفوظ: ${n}، في ملف واحد مع الدرجات</small></span>${ic('send')}</button>` : ''; };
 
+// صورة ورقة طالب واحد (وفوقها درجته وما رُصد له) تُرسل من قائمة المشاركة، أو تُحفظ إن لم تُتح
+const ppOneOf = (ex, sid) => [...ppKeys].filter((k) => k.startsWith(`om:${ex}:${sid}:`)).sort();
+const ppOneBtn = (ex, sid) => `<button type="button" class="ghost-btn sm pp-one" data-act="pp-one" data-ex="${ex}" data-id="${sid}">${ic('send')} أرسل صورتها</button>`;
+Acts['pp-one'] = async (el) => {
+  const x = exOf(el.dataset.ex), s = stuOf(el.dataset.id);
+  el.disabled = true;
+  let files = [];
+  try {
+    await ppQueue;
+    for (const k of ppOneOf(x.id, s.id)) { const p = await ppPage(x, k); if (p) files.push(new File([p.jpg], `muallim-paper-${omNo(x, s)}${files.length ? `-${files.length + 1}` : ''}.jpg`, { type: 'image/jpeg' })); }
+  } catch (e) { console.warn(e); files = []; }
+  el.disabled = false;
+  if (!files.length) { toast('صورة هذه الورقة ليست محفوظة على هذا الجهاز'); return; }
+  const save = () => { files.forEach((f, i) => setTimeout(() => download(f, f.name), i * 1200)); toast('حُفظت صورة الورقة في الجوال'); };
+  if (!(navigator.canShare && navigator.canShare({ files }))) { save(); return; }
+  try { await navigator.share({ files }); } catch (e) { if (e && e.name !== 'AbortError') save(); }
+};
+
 // ---- الملف ----
 function ppHead(g, W, H, x, s, rec) {
   const r = exRes(x, s.cls)[s.id], v = exScore(x, r), a = (r && r.a) || {}, F = 'Cairo, sans-serif';
