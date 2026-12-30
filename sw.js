@@ -1,6 +1,6 @@
 // Offline support for «مساعد المعلم»: the app's files network first (the cache when there is no
 // connection), and the fonts from the cache once fetched.
-const VERSION = 39;
+const VERSION = 40;
 const CACHE = `muallim-v${VERSION}`;
 const ASSETS = ['./', './index.html', './style.css', './fa.js', './core.js', './app.js', './tools.js', './student.js', './portfolio.js', './exams.js', './prep.js', './mdpage.js', './mdlessons.js', './mdfill.js', './fill.html', './weekly.js', './sync.js', './sched.js', './kushoof.js', './scan.js', './omr.js', './papers.js', './amiri-400.woff2', './amiri-700.woff2',
   './xlsx-read.js', './xlsx.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
